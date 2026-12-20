@@ -7,7 +7,7 @@ export type BackgroundAudioMode = "off" | "mute" | "pause";
 export type AppearanceMode = "system" | "light" | "dark";
 export type TranscriptionProvider =
   | "none"
-  | "localwhisper"
+  | "local"
   | "gemini"
   | "openai"
   | "deepgram"
@@ -26,6 +26,7 @@ export interface AppConfig {
   hotkey: string;
   audioDevice: string;
   pressEnterAfterPaste: boolean;
+  holdForDrag: boolean;
   txProvider: TranscriptionProvider;
   txApiKey: string;
   txModel: string;
@@ -94,7 +95,8 @@ function defaultConfig(): AppConfig {
     hotkey: process.platform === "win32" ? "capslock" : "fn",
     audioDevice: "",
     pressEnterAfterPaste: false,
-    txProvider: process.platform === "win32" ? "localwhisper" : "none",
+    holdForDrag: false,
+    txProvider: process.platform === "win32" ? "local" : "none",
     txApiKey: "",
     txModel: "",
     fmtProvider: "none",
@@ -155,7 +157,7 @@ function normalizeConfig(input: Partial<AppConfig> | null | undefined): AppConfi
 function isTranscriptionProvider(value: unknown): value is TranscriptionProvider {
   return (
     value === "none" ||
-    value === "localwhisper" ||
+    value === "local" ||
     value === "gemini" ||
     value === "openai" ||
     value === "deepgram" ||
@@ -163,10 +165,14 @@ function isTranscriptionProvider(value: unknown): value is TranscriptionProvider
   );
 }
 
+// Yap 4.x stored the local engine as "localwhisper" (or "local-whisper").
+const LEGACY_LOCAL_PROVIDERS = new Set(["localwhisper", "local-whisper"]);
+
 function normalizeTranscriptionProvider(
   value: unknown,
   fallback: TranscriptionProvider
 ): TranscriptionProvider {
+  if (typeof value === "string" && LEGACY_LOCAL_PROVIDERS.has(value)) return "local";
   return isTranscriptionProvider(value) ? value : fallback;
 }
 

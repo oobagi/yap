@@ -62,6 +62,11 @@ pub struct AppConfig {
     #[serde(default)]
     pub press_enter_after_paste: bool,
 
+    /// macOS: instead of pasting, keep each transcription as a card above the
+    /// pill that can be dragged into any text field or discarded.
+    #[serde(default)]
+    pub hold_for_drag: bool,
+
     /// Transcription provider
     #[serde(default)]
     pub tx_provider: TranscriptionProvider,
@@ -193,6 +198,7 @@ impl Default for AppConfig {
             hotkey: default_hotkey(),
             audio_device: String::new(),
             press_enter_after_paste: false,
+            hold_for_drag: false,
             tx_provider: TranscriptionProvider::default(),
             tx_api_key: String::new(),
             tx_model: String::new(),

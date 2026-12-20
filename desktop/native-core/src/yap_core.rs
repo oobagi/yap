@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use yap_core_lib::commands::{self, CommandHost};
 use yap_core_lib::config::AppConfig;
 use yap_core_lib::dictation::{self, DictationHost};
-use yap_core_lib::model_manager::WhisperDownloadRequest;
+use yap_core_lib::model_manager::LocalDownloadRequest;
 use yap_core_lib::ollama::OllamaPullRequest;
 
 #[derive(Debug, Deserialize)]
@@ -145,46 +145,56 @@ fn handle_request(request: RpcRequest, host: Arc<SidecarHost>) -> Result<Option<
             Ok(Some(json!({ "cleared": true })))
         }
         "cache.clear" => to_value(commands::clear_runtime_cache()?).map(Some),
-        "models.whisper.list" => to_value(commands::list_whisper_models()?).map(Some),
-        "models.whisper.search" => {
-            let request = parse_params(request.params)?;
-            to_value(commands::search_whisper_models(request)?).map(Some)
+        "models.catalog" => {
+            let refresh = request
+                .params
+                .as_ref()
+                .and_then(|params| params.get("refresh"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let host: Arc<dyn CommandHost> = host;
+            to_value(commands::model_catalog(refresh, host)).map(Some)
         }
-        "models.whisper.download" => {
-            let download: WhisperDownloadRequest = parse_params(request.params)?;
+        "models.local.list" => to_value(commands::list_local_models()?).map(Some),
+        "models.local.download" => {
+            let download: LocalDownloadRequest = parse_params(request.params)?;
             let download_id = download.id.clone();
-            let download_file_name = download.file_name.clone();
             let worker_download_id = download_id.clone();
-            let worker_download_file_name = download_file_name.clone();
+            let worker_quant = download.quant.clone();
             let host = Arc::clone(&host);
             std::thread::spawn(move || {
-                if let Err(error) = commands::download_whisper_model(download, host.as_ref()) {
+                if let Err(error) = commands::download_local_model(download, host.as_ref()) {
                     CommandHost::emit(
                         host.as_ref(),
-                        "models:download",
+                        "models:local-download",
                         json!({
                             "id": worker_download_id,
-                            "fileName": worker_download_file_name,
+                            "quant": worker_quant,
                             "status": "error",
                             "error": error,
                         }),
                     );
                 }
             });
-            Ok(Some(json!({
-                "started": true,
-                "id": download_id,
-                "fileName": download_file_name,
-            })))
+            Ok(Some(json!({ "started": true, "id": download_id })))
         }
-        "models.whisper.delete" => {
-            let file_name = required_string_param(request.params, "fileName")?;
-            commands::delete_whisper_model(&file_name)?;
+        "models.local.cancel" => {
+            let id = required_string_param(request.params, "id")?;
+            commands::cancel_local_download(&id);
+            Ok(Some(json!({ "cancelled": true })))
+        }
+        "models.local.delete" => {
+            let id = required_string_param(request.params, "id")?;
+            commands::delete_local_model(&id)?;
             Ok(Some(json!({ "deleted": true })))
         }
-        "models.whisper.reveal" => {
-            commands::reveal_whisper_models()?;
+        "models.local.reveal" => {
+            commands::reveal_local_models()?;
             Ok(Some(json!({ "revealed": true })))
+        }
+        "models.local.inspect" => {
+            let path = required_string_param(request.params, "path")?;
+            to_value(commands::inspect_local_model(&path)?).map(Some)
         }
         "models.ollama.list" => to_value(commands::list_ollama_models()?).map(Some),
         "models.ollama.search" => {

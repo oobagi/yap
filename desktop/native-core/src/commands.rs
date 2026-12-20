@@ -2,13 +2,15 @@ use crate::audio;
 use crate::cache::CacheCleanupSummary;
 use crate::config::{self, AppConfig};
 use crate::history::{self, HistoryEntry};
+use crate::local_engine::ModelInspection;
 use crate::model_manager::{
-    self, WhisperDownloadRequest, WhisperModelList, WhisperModelSearchRequest, WhisperModelSummary,
+    self, CatalogResponse, InstalledLocalModel, LocalDownloadRequest, LocalModelList,
 };
 use crate::ollama::{
     self, OllamaModelList, OllamaModelSearchRequest, OllamaModelSummary, OllamaPullRequest,
 };
 use serde_json::Value;
+use std::sync::Arc;
 
 pub trait CommandHost: Send + Sync + 'static {
     fn on_settings_changed(&self) {}
@@ -41,31 +43,41 @@ pub fn clear_runtime_cache() -> Result<CacheCleanupSummary, String> {
     crate::dictation::clear_runtime_cache()
 }
 
-pub fn list_whisper_models() -> Result<WhisperModelList, String> {
-    model_manager::list_whisper_models()
-}
-
-pub fn search_whisper_models(
-    request: WhisperModelSearchRequest,
-) -> Result<Vec<WhisperModelSummary>, String> {
-    model_manager::search_whisper_models(request)
-}
-
-pub fn download_whisper_model(
-    request: WhisperDownloadRequest,
-    host: &dyn CommandHost,
-) -> Result<WhisperModelSummary, String> {
-    model_manager::download_whisper_model(request, |payload| {
-        host.emit("models:download", payload);
+pub fn model_catalog(refresh: bool, host: Arc<dyn CommandHost>) -> CatalogResponse {
+    model_manager::catalog(refresh, move |updated| {
+        if let Ok(payload) = serde_json::to_value(updated) {
+            host.emit("models:catalog-updated", payload);
+        }
     })
 }
 
-pub fn delete_whisper_model(file_name: &str) -> Result<(), String> {
-    model_manager::delete_whisper_model(file_name)
+pub fn list_local_models() -> Result<LocalModelList, String> {
+    model_manager::list_local_models()
 }
 
-pub fn reveal_whisper_models() -> Result<(), String> {
-    model_manager::reveal_whisper_models()
+pub fn download_local_model(
+    request: LocalDownloadRequest,
+    host: &dyn CommandHost,
+) -> Result<InstalledLocalModel, String> {
+    model_manager::download_local_model(request, |payload| {
+        host.emit("models:local-download", payload);
+    })
+}
+
+pub fn cancel_local_download(id: &str) {
+    model_manager::cancel_download(id)
+}
+
+pub fn delete_local_model(id: &str) -> Result<(), String> {
+    model_manager::delete_local_model(id)
+}
+
+pub fn reveal_local_models() -> Result<(), String> {
+    model_manager::reveal_models_dir()
+}
+
+pub fn inspect_local_model(path: &str) -> Result<ModelInspection, String> {
+    crate::local_engine::inspect(path)
 }
 
 pub fn list_ollama_models() -> Result<OllamaModelList, String> {
