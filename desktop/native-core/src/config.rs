@@ -103,6 +103,11 @@ pub struct AppConfig {
     #[serde(default)]
     pub onboarding_complete: bool,
 
+    /// Whether first-run setup is done. Configs written before setup
+    /// existed lack the key and count as done.
+    #[serde(default = "default_true")]
+    pub setup_complete: bool,
+
     /// Deepgram: enable smart formatting
     #[serde(default = "default_true")]
     pub dg_smart_format: bool,
@@ -208,6 +213,7 @@ impl Default for AppConfig {
             fmt_style: FormattingStyle::default(),
             fmt_custom_prompt: String::new(),
             onboarding_complete: false,
+            setup_complete: false,
             dg_smart_format: true,
             dg_keywords: String::new(),
             dg_language: String::new(),

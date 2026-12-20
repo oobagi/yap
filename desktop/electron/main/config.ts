@@ -36,6 +36,7 @@ export interface AppConfig {
   fmtStyle: FormattingStyle;
   fmtCustomPrompt: string;
   onboardingComplete: boolean;
+  setupComplete: boolean;
   dgSmartFormat: boolean;
   dgKeywords: string;
   dgLanguage: string;
@@ -105,6 +106,7 @@ function defaultConfig(): AppConfig {
     fmtStyle: "formatted",
     fmtCustomPrompt: "",
     onboardingComplete: false,
+    setupComplete: false,
     dgSmartFormat: true,
     dgKeywords: "",
     dgLanguage: "",
@@ -132,6 +134,8 @@ function normalizeConfig(input: Partial<AppConfig> | null | undefined): AppConfi
     ...config,
     txProvider,
     fmtProvider,
+    // Configs written before first-run setup existed count as set up.
+    setupComplete: typeof input?.setupComplete === "boolean" ? input.setupComplete : input != null,
     hotkey: stringOrDefault(config.hotkey, defaults.hotkey),
     audioDevice: stringOrDefault(config.audioDevice, ""),
     txApiKey: stringOrDefault(config.txApiKey, ""),

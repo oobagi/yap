@@ -56,7 +56,7 @@
     type SectionId,
     type UpdateStatus,
   } from './metadata';
-  import { confirmAction, errorMessage, progressPercent } from './util';
+  import { confirmAction, errorMessage, hotkeyDisplayLabel, hotkeyDisplayParts, progressPercent } from './util';
 
   // ── Provider Metadata ─────────────────────────────────────────────────
 
@@ -168,6 +168,7 @@
 
   // Advanced
   let onboardingComplete = $state(false);
+  let setupComplete = $state(true);
   let cacheCleaning = $state(false);
   let cacheMessage = $state('Remove the temporary recording and debug log from this device.');
 
@@ -257,6 +258,7 @@
         fmtStyle = cfg.fmtStyle;
         fmtCustomPrompt = cfg.fmtCustomPrompt ?? '';
         onboardingComplete = cfg.onboardingComplete;
+        setupComplete = cfg.setupComplete ?? true;
         dgSmartFormat = cfg.dgSmartFormat;
         dgKeywords = cfg.dgKeywords;
         oaiPrompt = cfg.oaiPrompt;
@@ -457,6 +459,7 @@
       fmtStyle,
       fmtCustomPrompt,
       onboardingComplete,
+      setupComplete,
       dgSmartFormat,
       dgKeywords,
       dgLanguage: language.providerCode,
@@ -761,46 +764,6 @@
   }
 
   // ── Hotkey Display ────────────────────────────────────────────────────
-
-  function hotkeyDisplayParts(key: string): string[] {
-    return key
-      .split('+')
-      .filter(Boolean)
-      .map(hotkeyDisplayPartLabel);
-  }
-
-  function hotkeyDisplayLabel(key: string): string {
-    return key
-      .split('+')
-      .filter(Boolean)
-      .map(hotkeyDisplayPartLabel)
-      .join('+');
-  }
-
-  function hotkeyDisplayPartLabel(part: string): string {
-    if (part === 'cmd') return 'Cmd';
-    if (part === 'ctrl') return 'Ctrl';
-    if (part === 'option') return 'Option';
-    if (part === 'shift') return 'Shift';
-    if (part === 'fn') return 'fn';
-    if (part === 'space') return 'Space';
-    if (part === 'return') return 'Return';
-    if (part === 'escape') return 'Esc';
-    if (part === 'delete') return 'Delete';
-    if (part === 'forwarddelete') return 'Forward Delete';
-    if (part === 'capslock') return 'Caps Lock';
-    if (part === 'pageup') return 'Page Up';
-    if (part === 'pagedown') return 'Page Down';
-    if (part === 'left') return 'Left';
-    if (part === 'right') return 'Right';
-    if (part === 'up') return 'Up';
-    if (part === 'down') return 'Down';
-    if (part.startsWith('keycode:')) return `Key ${part.slice('keycode:'.length)}`;
-    if (part.startsWith('vk:')) return `Key ${part.slice('vk:'.length)}`;
-    if (part.length === 1) return part.toUpperCase();
-    if (/^f\d{1,2}$/.test(part)) return part.toUpperCase();
-    return part;
-  }
 
   // ── History Entries ──────────────────────────────────────────────────
 

@@ -2,6 +2,11 @@ import { shell, systemPreferences } from "electron";
 
 type AccessibilityPromptReason = "startup" | "runtime" | "user-action";
 
+export interface PermissionStatus {
+  microphone: string;
+  accessibility: boolean;
+}
+
 interface PermissionSupervisorOptions {
   onAccessibilityGranted: () => Promise<void> | void;
 }
@@ -36,6 +41,25 @@ export class PermissionSupervisor {
     }
   }
 
+  /** Current grants, for the setup window. Accessibility is macOS-only. */
+  status(): PermissionStatus {
+    if (process.platform === "darwin") {
+      return {
+        microphone: systemPreferences.getMediaAccessStatus("microphone"),
+        accessibility: systemPreferences.isTrustedAccessibilityClient(false),
+      };
+    }
+    if (process.platform === "win32") {
+      return { microphone: systemPreferences.getMediaAccessStatus("microphone"), accessibility: true };
+    }
+    return { microphone: "granted", accessibility: true };
+  }
+
+  async requestMicrophone(): Promise<PermissionStatus> {
+    if (process.platform === "darwin") await requestMicrophoneAccess();
+    return this.status();
+  }
+
   ensureAccessibility(reason: AccessibilityPromptReason): void {
     if (process.platform !== "darwin") return;
 
@@ -53,7 +77,8 @@ export class PermissionSupervisor {
       if (trustedAfterPrompt) return;
     }
 
-    if (!this.accessibilitySettingsOpened) {
+    // A click in setup always opens the pane again; automatic prompts only once.
+    if (reason === "user-action" || !this.accessibilitySettingsOpened) {
       this.accessibilitySettingsOpened = true;
       void shell.openExternal(ACCESSIBILITY_SETTINGS_URL).catch((error) => {
         console.warn("[yap] failed to open Accessibility settings:", error);

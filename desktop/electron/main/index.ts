@@ -1,6 +1,6 @@
 import { app, Menu } from "electron";
 import { configureAppIdentity } from "./appIdentity";
-import { loadConfig } from "./config";
+import { getConfigSnapshot, loadConfig } from "./config";
 import { installIpcHandlers } from "./ipc";
 import { appRoot } from "./paths";
 import { isAccessibilityPayload, PermissionSupervisor } from "./permissions";
@@ -33,24 +33,33 @@ const permissions = new PermissionSupervisor({
 app.whenReady().then(async () => {
   configureAppIdentity();
   Menu.setApplicationMenu(null);
-  installIpcHandlers(sidecar);
+  installIpcHandlers(sidecar, permissions);
   const config = await loadConfig();
   applyNativeAppearance(config.appearanceMode);
-  await permissions.preflight();
+  // First-run setup asks for permissions itself, one at a time.
+  if (config.setupComplete) await permissions.preflight();
   await installTray({
     setEnabled: async (enabled) => {
       await sidecar.invoke(enabled ? "runtime.start" : "runtime.stop", {});
     },
   });
   startBackgroundUpdateChecks();
-  await createMainWindow();
-  hideAppIfNoWindowsVisible();
+  if (config.setupComplete) {
+    await createMainWindow();
+    hideAppIfNoWindowsVisible();
+  } else {
+    await showAppWindow("main");
+  }
   void sidecar.invoke("runtime.start", {}).catch((error) => {
     console.warn("[yap-core] runtime start skipped:", error.message);
   });
 });
 
 app.on("activate", () => {
+  if (!getConfigSnapshot().setupComplete) {
+    void showAppWindow("main");
+    return;
+  }
   void activateAppWindow();
 });
 

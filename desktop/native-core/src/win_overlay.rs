@@ -121,8 +121,6 @@ pub enum OnboardingStep {
     TryIt,
     DoubleTapTip,
     ClickTip,
-    ApiTip,
-    FormattingTip,
     Welcome,
 }
 
@@ -132,8 +130,6 @@ impl OnboardingStep {
             "tryIt" => Some(Self::TryIt),
             "doubleTapTip" => Some(Self::DoubleTapTip),
             "clickTip" => Some(Self::ClickTip),
-            "apiTip" => Some(Self::ApiTip),
-            "formattingTip" => Some(Self::FormattingTip),
             "welcome" => Some(Self::Welcome),
             _ => None,
         }
@@ -141,7 +137,7 @@ impl OnboardingStep {
 
     /// Whether this step shows "Hold [key] to continue/finish" in the pill.
     fn shows_hold_prompt(&self) -> bool {
-        matches!(self, Self::ApiTip | Self::FormattingTip | Self::Welcome)
+        matches!(self, Self::Welcome)
     }
 }
 
@@ -2409,13 +2405,6 @@ fn onboarding_card_text(step: &OnboardingStep, hotkey_label: &str) -> String {
             format!("Double-tap {} for hands-free recording", hotkey_label)
         }
         OnboardingStep::ClickTip => "Click the pill for hands-free recording".to_string(),
-        OnboardingStep::ApiTip => {
-            "Add an API key in the menu bar for better transcription".to_string()
-        }
-        OnboardingStep::FormattingTip => {
-            "Enable formatting in Settings to clean up grammar and punctuation automatically"
-                .to_string()
-        }
         OnboardingStep::Welcome => "You're all set \u{2014} enjoy!".to_string(),
     }
 }

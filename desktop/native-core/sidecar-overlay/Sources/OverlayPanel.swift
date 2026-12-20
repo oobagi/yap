@@ -850,12 +850,7 @@ class OverlayPanel: NSPanel {
         guard let step = overlayState.onboardingStep, overlayState.mode == .idle || overlayState.mode == .noSpeech else {
             return false
         }
-        switch step {
-        case .apiTip, .formattingTip, .welcome:
-            return true
-        default:
-            return false
-        }
+        return step == .welcome
     }
 }
 
@@ -875,8 +870,6 @@ enum OnboardingStep: Hashable {
     case tryIt
     case doubleTapTip
     case clickTip
-    case apiTip
-    case formattingTip
     case welcome
 
     static func from(_ str: String) -> OnboardingStep? {
@@ -884,8 +877,6 @@ enum OnboardingStep: Hashable {
         case "tryIt": return .tryIt
         case "doubleTapTip": return .doubleTapTip
         case "clickTip": return .clickTip
-        case "apiTip": return .apiTip
-        case "formattingTip": return .formattingTip
         case "welcome": return .welcome
         default: return nil
         }
@@ -1124,10 +1115,7 @@ struct OverlayView: View {
 
     private var showHoldPromptInPill: Bool {
         guard let step = state.onboardingStep, state.mode == .idle || state.mode == .noSpeech else { return false }
-        switch step {
-        case .apiTip, .formattingTip, .welcome: return true
-        default: return false
-        }
+        return step == .welcome
     }
 
     @ViewBuilder
@@ -1409,10 +1397,6 @@ struct PromptCardView: View {
             HStack(spacing: 6) { Text("Double-tap"); KeyCapView(label: hotkeyLabel); Text("for hands-free recording") }
         case .clickTip:
             Text("Click the pill for hands-free recording")
-        case .apiTip:
-            Text("Add an API key in the menu bar for better transcription")
-        case .formattingTip:
-            Text("Enable formatting in Settings to clean up grammar and punctuation automatically")
         case .welcome:
             Text("You're all set — enjoy! 🎉")
         }

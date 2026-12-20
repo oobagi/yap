@@ -17,6 +17,7 @@ export interface AppConfig {
   fmtStyle: string;
   fmtCustomPrompt: string;
   onboardingComplete: boolean;
+  setupComplete: boolean;
   dgSmartFormat: boolean;
   dgKeywords: string;
   dgLanguage: string;

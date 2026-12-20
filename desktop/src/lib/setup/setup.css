@@ -1,0 +1,603 @@
+/* First-run setup window. Tokens and shared controls come from settings.css. */
+
+html,
+body {
+  margin: 0;
+}
+
+.setup {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--settings-bg);
+  color: CanvasText;
+  font-family: var(--settings-font);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+/* Title bar: a drag area with the progress dots centered on the window. */
+.setup-titlebar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  /* Matches the window controls' center line (traffic lights sit at y 14). */
+  height: 40px;
+  -webkit-app-region: drag;
+}
+
+.setup-dots.hidden {
+  visibility: hidden;
+}
+
+.setup-dots {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-dots li {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--settings-border);
+  transition:
+    width 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 240ms ease;
+}
+
+.setup-dots li.done {
+  background: var(--settings-primary-border);
+}
+
+.setup-dots li.current {
+  width: 18px;
+  background: var(--settings-primary);
+}
+
+/* Content scrolls with soft edges under the title bar, never a hard line. */
+.setup-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 36px 44px;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 calc(100% - 24px), transparent 100%);
+}
+
+.setup-body.centered {
+  padding-bottom: 72px;
+}
+
+.setup-step {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  max-width: 448px;
+  /* Centered when it fits, scrolls from the top when it doesn't. */
+  margin: auto;
+  animation: setup-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.centered .setup-step {
+  align-items: center;
+  text-align: center;
+}
+
+@keyframes setup-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setup-step,
+  .setup-panel {
+    animation: none;
+  }
+}
+
+/* Heading: one glyph, one title, centered over the column. */
+.setup-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 26px;
+}
+
+.setup-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--settings-primary);
+  color: var(--settings-on-primary);
+}
+
+.setup h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  text-align: center;
+}
+
+.setup-icon {
+  width: 112px;
+  height: 112px;
+  margin-bottom: 22px;
+  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.16));
+}
+
+.centered h1 {
+  margin-bottom: 10px;
+  font-size: 30px;
+}
+
+.setup-lead {
+  max-width: 320px;
+  margin: 0;
+  color: var(--settings-text-muted);
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+/* A grouped list: choices and rows share one rounded surface. */
+.setup-list {
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius-surface);
+  background: var(--settings-surface);
+}
+
+.setup-list > * + * {
+  border-top: 1px solid var(--settings-border-muted);
+}
+
+@media (prefers-color-scheme: dark) {
+  .setup-list > * + * {
+    border-top-color: var(--settings-border);
+  }
+}
+
+.setup-option,
+.setup-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 9px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.setup-row {
+  min-height: 64px;
+}
+
+.setup-option {
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.setup-option:focus-visible {
+  outline: 2px solid var(--settings-primary-border);
+  outline-offset: -2px;
+}
+
+.setup-option-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--settings-surface-active);
+  color: var(--settings-text-muted-active);
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+@media (prefers-color-scheme: dark) {
+  .setup-option-icon {
+    color: CanvasText;
+  }
+}
+
+.selected .setup-option-icon {
+  background: var(--settings-primary);
+  color: var(--settings-on-primary);
+}
+
+.setup-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setup-row-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.setup-row-detail {
+  color: var(--settings-text-muted);
+  font-size: 12.5px;
+}
+
+/* Selection mark: an empty ring, filled with a check when chosen. */
+.setup-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--settings-border);
+  border-radius: 50%;
+  color: var(--settings-on-primary);
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.setup-mark.selected {
+  border-color: var(--settings-primary);
+  background: var(--settings-primary);
+}
+
+/* A chosen option's details, aligned with its label. */
+.setup-panel {
+  padding: 2px 16px 14px;
+  animation: setup-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* The chosen model: a capsule that opens the full list, with its action beside it. */
+.setup-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius-button);
+  background: var(--settings-bg);
+  color: CanvasText;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+button.setup-select:hover {
+  background: var(--settings-surface-hover);
+}
+
+.setup-select.static {
+  cursor: default;
+}
+
+.setup-select-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-select-meta {
+  flex: none;
+  margin-left: auto;
+  color: var(--settings-text-muted);
+}
+
+.setup-select-chevron {
+  flex: none;
+  color: var(--settings-text-muted);
+  transition: transform 180ms ease;
+}
+
+.setup-select[aria-expanded='true'] .setup-select-chevron {
+  transform: rotate(180deg);
+}
+
+/* Small capsule buttons inside rows. */
+.setup-pill {
+  flex: none;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius-button);
+  background: var(--settings-bg);
+  color: CanvasText;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.setup-pill:hover:not(:disabled) {
+  background: var(--settings-surface-hover);
+}
+
+.setup-pill.primary {
+  border-color: var(--settings-primary);
+  background: var(--settings-primary);
+  color: var(--settings-on-primary);
+}
+
+.setup-pill.primary:hover:not(:disabled) {
+  border-color: var(--settings-primary-hover);
+  background: var(--settings-primary-hover);
+}
+
+.setup-pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.setup-ok {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding-right: 4px;
+  color: var(--settings-success-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.setup-muted {
+  color: var(--settings-text-muted);
+  font-size: 13px;
+}
+
+.setup-error {
+  margin-top: 10px;
+  color: #d14b4b;
+  font-size: 12.5px;
+  line-height: 1.4;
+  user-select: text;
+}
+
+.setup-progress {
+  margin-top: 10px;
+  padding: 0 2px;
+}
+
+.setup-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: var(--settings-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.setup-progress-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--settings-surface-active);
+}
+
+.setup-progress-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--settings-primary);
+  transition: width 300ms ease;
+}
+
+.setup-link {
+  align-self: flex-start;
+  margin-top: 10px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--settings-primary-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.setup-link.muted {
+  align-self: center;
+  margin-top: 0;
+  color: var(--settings-text-muted);
+}
+
+.setup-link.muted:hover {
+  color: CanvasText;
+}
+
+.setup-picker {
+  margin-top: 12px;
+}
+
+.setup-cloud {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.setup-segments {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius-button);
+  background: var(--settings-surface);
+}
+
+.setup-segment {
+  flex: 1;
+  height: 28px;
+  border: 0;
+  border-radius: var(--settings-radius-button);
+  background: none;
+  color: var(--settings-text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.setup-segment:hover:not(.active) {
+  color: CanvasText;
+}
+
+.setup-segment.active {
+  background: var(--settings-primary);
+  color: var(--settings-on-primary);
+}
+
+.setup-field {
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius-button);
+  outline: none;
+  background: var(--settings-surface);
+  color: CanvasText;
+  font: inherit;
+  font-size: 13px;
+  user-select: text;
+  transition: border-color 140ms ease;
+}
+
+.setup-field:focus {
+  border-color: var(--settings-primary-border);
+}
+
+/* Try it */
+.setup-keys {
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.setup-try-word {
+  color: var(--settings-text-muted);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.setup-try-box {
+  min-height: 150px;
+  padding: 14px 16px;
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius-surface);
+  outline: none;
+  background: var(--settings-surface);
+  color: CanvasText;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.45;
+  resize: none;
+  user-select: text;
+  transition: border-color 200ms ease;
+}
+
+.setup-try-box:focus,
+.setup-try-box.filled {
+  border-color: var(--settings-primary-border);
+}
+
+/* The step's one action sits right under its content. */
+.setup-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.setup-cta-row {
+  display: flex;
+  gap: 10px;
+}
+
+.setup-cta-row > :only-child {
+  min-width: 200px;
+}
+
+.setup-button {
+  min-width: 150px;
+  height: 40px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: var(--settings-radius-button);
+  background: var(--settings-primary);
+  color: var(--settings-on-primary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease,
+    transform 120ms ease;
+}
+
+.setup-button:hover:not(:disabled) {
+  background: var(--settings-primary-hover);
+}
+
+.setup-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.setup-button.secondary {
+  min-width: 110px;
+  background: var(--settings-surface-active);
+  color: CanvasText;
+}
+
+.setup-button.secondary:hover {
+  background: var(--settings-border);
+}
+
+.setup-button:disabled {
+  background: var(--settings-surface-active);
+  color: var(--settings-text-muted);
+  cursor: default;
+}
+
+.setup-button:focus-visible,
+.setup-pill:focus-visible {
+  outline: 2px solid var(--settings-primary-border);
+  outline-offset: 2px;
+}

@@ -42,8 +42,6 @@ enum OnboardingStep {
     TryIt,
     DoubleTapTip,
     ClickTip,
-    ApiTip,
-    FormattingTip,
     Welcome,
 }
 
@@ -53,8 +51,6 @@ impl OnboardingStep {
             Self::TryIt => "tryIt",
             Self::DoubleTapTip => "doubleTapTip",
             Self::ClickTip => "clickTip",
-            Self::ApiTip => "apiTip",
-            Self::FormattingTip => "formattingTip",
             Self::Welcome => "welcome",
         }
     }
@@ -225,7 +221,7 @@ fn on_key_down() {
             OnboardingStep::TryIt => {
                 let _ = begin_press_to_record();
             }
-            OnboardingStep::ApiTip | OnboardingStep::FormattingTip | OnboardingStep::Welcome => {
+            OnboardingStep::Welcome => {
                 start_onboarding_hold(step);
             }
             OnboardingStep::DoubleTapTip | OnboardingStep::ClickTip => {}
@@ -418,7 +414,7 @@ fn on_overlay_pill_click() {
         RuntimeState::Idle => {
             if let Some(step) = onboarding_step() {
                 if step == OnboardingStep::ClickTip && begin_hands_free_recording(false) {
-                    advance_onboarding_step(OnboardingStep::ApiTip);
+                    advance_onboarding_step(OnboardingStep::Welcome);
                 }
             } else {
                 let _ = begin_hands_free_recording(false);
@@ -501,7 +497,8 @@ fn begin_tap_pending(reason: &'static str, play_skip_sound: bool) {
 }
 
 fn start_onboarding_if_needed(cfg: &AppConfig) {
-    if cfg.onboarding_complete {
+    // The setup window teaches the first recording; the pill tips follow it.
+    if cfg.onboarding_complete || !cfg.setup_complete {
         set_onboarding_step(None);
     } else {
         set_onboarding_step(Some(OnboardingStep::TryIt));
@@ -531,10 +528,7 @@ fn complete_onboarding_recording_action(expected: OnboardingStep, next: Onboardi
 }
 
 fn start_onboarding_hold(step: OnboardingStep) {
-    if !matches!(
-        step,
-        OnboardingStep::ApiTip | OnboardingStep::FormattingTip | OnboardingStep::Welcome
-    ) {
+    if step != OnboardingStep::Welcome {
         return;
     }
 
@@ -557,12 +551,7 @@ fn start_onboarding_hold(step: OnboardingStep) {
         }
 
         clear_onboarding_hold();
-        match step {
-            OnboardingStep::ApiTip => advance_onboarding_step(OnboardingStep::FormattingTip),
-            OnboardingStep::FormattingTip => advance_onboarding_step(OnboardingStep::Welcome),
-            OnboardingStep::Welcome => finalize_onboarding(),
-            _ => {}
-        }
+        finalize_onboarding();
     });
 }
 
@@ -1464,13 +1453,6 @@ fn onboarding_text(step: OnboardingStep, hotkey_label: &str) -> String {
             "Double-tap <span class=\"keycap\">{hotkey_label}</span> for hands-free recording"
         ),
         OnboardingStep::ClickTip => "Click the pill for hands-free recording".to_string(),
-        OnboardingStep::ApiTip => {
-            "Add an API key in the menu bar for better transcription".to_string()
-        }
-        OnboardingStep::FormattingTip => {
-            "Enable formatting in Settings to clean up grammar and punctuation automatically"
-                .to_string()
-        }
         OnboardingStep::Welcome => "You're all set - enjoy!".to_string(),
     }
 }
