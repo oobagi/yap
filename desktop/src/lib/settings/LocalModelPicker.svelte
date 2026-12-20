@@ -19,7 +19,6 @@
     catalogLanguages,
     defaultPickerLanguage,
     fileNameFromPath,
-    formatErrorPercent,
     formatModelSize,
     formatWaitSeconds,
     isModelPath,
@@ -35,6 +34,7 @@
     type LocalCatalogResponse,
     type LocalDownloadEvent,
     type LocalModelList,
+    type LocalModelRow,
     type LocalModelSort,
   } from './localModels';
 
@@ -42,7 +42,8 @@
     model = $bindable(''),
     speechLocale = '',
     nativeRuntime = false,
-  }: { model: string; speechLocale?: string; nativeRuntime?: boolean } = $props();
+    compact = false,
+  }: { model: string; speechLocale?: string; nativeRuntime?: boolean; compact?: boolean } = $props();
 
   let loaded = $state<LoadedCatalog | null>(null);
   let catalogLoading = $state(false);
@@ -73,6 +74,19 @@
   let availableLanguages = $derived(loaded ? catalogLanguages(loaded) : []);
   // Picks depend only on the chosen languages, so typing a search doesn't re-run them.
   let roles = $derived(loaded ? recommendedRoles(loaded, languages) : undefined);
+  // One short line per model: grade, speed, size, and what it can do.
+  function modelFacts(row: LocalModelRow, entry: CatalogModel): string[] {
+    const facts: string[] = [];
+    if (row.grades.length === 1) facts.push(`Grade ${row.grades[0].label}`);
+    else for (const grade of row.grades) facts.push(`${languageLabel(grade.language)} ${grade.label}`);
+    if (row.waitSeconds !== undefined) facts.push(`${formatWaitSeconds(row.waitSeconds)} s`);
+    if (row.sizeBytes) facts.push(formatModelSize(row.sizeBytes));
+    if (entry.capabilities.streaming) facts.push('Live text');
+    if (entry.capabilities.translate) facts.push('Translates');
+    if (entry.languages.length > 1) facts.push(`${entry.languages.length} languages`);
+    return facts;
+  }
+
   let rows = $derived(loaded ? localModelRows(loaded, { languages, query, sort, showAll }, roles) : []);
   let installedIds = $derived(new Set((installedList?.installed ?? []).map((entry) => entry.id)));
   let selectedValue = $derived(model.trim());
@@ -366,6 +380,7 @@
 {/snippet}
 
 <div class="field-row local-model-picker">
+  {#if !compact}
   <div class="local-models-header">
     <div class="field-copy">
       <span class="field-label">Models</span>
@@ -375,8 +390,11 @@
       </span>
     </div>
   </div>
+  {/if}
 
-  {#if !selectedValue && pendingDownloadModel}
+  {#if compact}
+    <!-- The host shows the chosen model and its status. -->
+  {:else if !selectedValue && pendingDownloadModel}
     <div class="model-setup-state lm-status" role="status">
       <div class="field-copy">
         <span class="model-setup-title">Downloading {pendingDownloadModel.name}</span>
@@ -561,52 +579,14 @@
           <div class="lm-row-main">
             <div class="lm-row-title">
               <span class="lm-name">{entry.name}</span>
-              {#each row.roles as role (role)}
-                <span class="lm-badge lm-badge-pick">
-                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-                    <path d="m8 2.2 1.75 3.6 3.95.55-2.87 2.77.7 3.93L8 11.2l-3.53 1.85.7-3.93L2.3 6.35l3.95-.55Z" stroke-linejoin="round" />
-                  </svg>
-                  {roleLabels[role]}
-                </span>
-              {/each}
-              {#if entry.capabilities.streaming}
-                <span class="lm-badge">
-                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-                    <path d="M2.5 7v2M5 5v6M7.5 3v10M10 5.5v5M12.5 7v2" stroke-linecap="round" />
-                  </svg>
-                  Streaming
-                </span>
-              {/if}
-              {#if entry.capabilities.translate}
-                <span class="lm-badge">
-                  {@render languageIcon()}
-                  Translate
-                </span>
+              {#if row.roles[0]}
+                <span class="lm-badge lm-badge-pick">{roleLabels[row.roles[0]]}</span>
               {/if}
             </div>
             {#if entry.description}
               <span class="lm-description">{entry.description}</span>
             {/if}
-            <div class="lm-stats">
-              {#each row.grades as grade (grade.language)}
-                <span>
-                  {languageLabel(grade.language)}: <strong>{grade.label}</strong>
-                  {#if row.grades.length === 1}({formatErrorPercent(grade.error)} error){/if}
-                </span>
-              {/each}
-              {#if row.waitSeconds !== undefined}
-                <span>Speed: <strong>{formatWaitSeconds(row.waitSeconds)} s</strong> / 30 s</span>
-              {/if}
-              {#if row.grades.length === 0 && row.waitSeconds === undefined}
-                <span>Not benchmarked</span>
-              {/if}
-              {#if entry.languages.length > 1}
-                <span>{entry.languages.length} languages</span>
-              {/if}
-              {#if row.sizeBytes}
-                <span>{formatModelSize(row.sizeBytes)}</span>
-              {/if}
-            </div>
+            <span class="lm-stats">{modelFacts(row, entry).join(' · ')}</span>
             {#if active}
               <div
                 class="model-progress"
@@ -676,15 +656,14 @@
               </button>
             {:else}
               <button
-                class="btn lm-btn-icon"
+                class="lm-download"
                 type="button"
                 aria-label={`Download model ${entry.name}`}
-                title={activeDownloadId ? 'Wait for the current download to finish' : undefined}
+                title={activeDownloadId ? 'Wait for the current download to finish' : 'Download'}
                 disabled={!nativeRuntime || !!activeDownloadId}
                 onclick={() => downloadModel(entry)}
               >
                 {@render downloadIcon()}
-                Download
               </button>
             {/if}
           </div>

@@ -185,12 +185,12 @@ export const providerLabels: Record<string, string> = {
   ollama: 'Ollama',
 };
 
-export const settingsSections: Array<{ id: SectionId; label: string; description: string }> = [
-  { id: 'general', label: 'General', description: 'Hotkey, microphone, and app behavior' },
-  { id: 'transcription', label: 'Transcription', description: 'Transcription provider and model' },
-  { id: 'formatting', label: 'Formatting', description: 'Formatting provider and model' },
-  { id: 'history', label: 'History', description: 'Recent transcript history' },
-  { id: 'advanced', label: 'Advanced', description: 'Updates and defaults' },
+export const settingsSections: Array<{ id: SectionId; label: string }> = [
+  { id: 'general', label: 'General' },
+  { id: 'transcription', label: 'Transcription' },
+  { id: 'formatting', label: 'Formatting' },
+  { id: 'history', label: 'History' },
+  { id: 'advanced', label: 'Advanced' },
 ];
 
 export const backgroundAudioModes: Array<{ value: BackgroundAudioMode; label: string }> = [

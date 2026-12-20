@@ -1268,8 +1268,20 @@
               aria-controls={'settings-panel-' + section.id}
               onclick={() => selectSection(section.id)}
             >
+              <svg class="section-nav-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                {#if section.id === 'general'}
+                  <path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" />
+                {:else if section.id === 'transcription'}
+                  <rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+                {:else if section.id === 'formatting'}
+                  <path d="M4 7h9M4 12h6M4 17h4" /><path d="M14 19.5l6.2-6.2a1.6 1.6 0 0 0-2.3-2.3L11.7 17.2 11 20z" />
+                {:else if section.id === 'history'}
+                  <circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" />
+                {:else}
+                  <path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.4 2.4-2.3-.6-.6-2.3z" />
+                {/if}
+              </svg>
               <span class="section-nav-label">{section.label}</span>
-              <span class="section-nav-description">{section.description}</span>
             </button>
           {/each}
         </nav>
