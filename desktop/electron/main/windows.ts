@@ -230,9 +230,10 @@ function resolvedWindowPalette(): (typeof windowPalettes)[keyof typeof windowPal
 
 async function loadRenderer(window: BrowserWindow, label: WindowLabel): Promise<void> {
   if (app.isPackaged) {
-    await window.loadFile(join(appRoot, "build", label === "settings" ? "settings.html" : "index.html"));
+    // Standalone pages with relative assets; SvelteKit's /_app paths don't resolve over file://.
+    await window.loadFile(join(appRoot, "build", label === "settings" ? "settings.html" : "setup.html"));
     return;
   }
 
-  await window.loadURL(new URL(label === "settings" ? "/settings.html" : "/", rendererDevUrl).toString());
+  await window.loadURL(new URL(label === "settings" ? "/settings.html" : "/setup.html", rendererDevUrl).toString());
 }

@@ -50,9 +50,12 @@ app.whenReady().then(async () => {
   } else {
     await showAppWindow("main");
   }
-  void sidecar.invoke("runtime.start", {}).catch((error) => {
-    console.warn("[yap-core] runtime start skipped:", error.message);
-  });
+  // The hotkey listener triggers macOS permission prompts, so it waits until setup has asked for them.
+  if (config.setupComplete) {
+    void sidecar.invoke("runtime.start", {}).catch((error) => {
+      console.warn("[yap-core] runtime start skipped:", error.message);
+    });
+  }
 });
 
 app.on("activate", () => {

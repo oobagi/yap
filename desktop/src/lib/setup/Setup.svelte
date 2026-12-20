@@ -25,7 +25,7 @@
     onRuntimeFocusChanged,
     openExternal,
     type Unlisten,
-  } from '$lib/runtime/yap';
+  } from '../runtime/yap';
   import '../settings/settings.css';
   import './setup.css';
 

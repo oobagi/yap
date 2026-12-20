@@ -1,5 +1,5 @@
 import { app, dialog, ipcMain, shell, type WebContents } from "electron";
-import { loadConfig } from "./config";
+import { getConfigSnapshot, loadConfig } from "./config";
 import { cancelHotkeyCapture, startHotkeyCapture } from "./hotkeyCapture";
 import type { PermissionSupervisor } from "./permissions";
 import type { YapCoreSidecar } from "./sidecar";
@@ -69,9 +69,16 @@ async function dispatchElectronLocal(
     case "config.get":
       return loadConfig();
     case "config.save": {
+      const wasSetUp = getConfigSnapshot().setupComplete;
       const result = await sidecar.invoke(command, args);
       const config = await loadConfig();
       applyNativeAppearance(config.appearanceMode);
+      // Setup just finished: start dictation, which launch held back until permissions were asked for.
+      if (!wasSetUp && config.setupComplete) {
+        void sidecar.invoke("runtime.start", {}).catch((error) => {
+          console.warn("[yap-core] runtime start skipped:", error.message);
+        });
+      }
       return result;
     }
     case "hotkey_capture.start": {
