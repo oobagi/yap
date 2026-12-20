@@ -61,9 +61,8 @@ pub fn resolve_model_path(model: &str) -> Result<PathBuf, String> {
     if looks_like_path(model) {
         let path = expand_home(model);
         if path.is_dir() {
-            return model_manager::model_file_in(&path).ok_or_else(|| {
-                format!("No .gguf model file was found in {}", path.display())
-            });
+            return model_manager::model_file_in(&path)
+                .ok_or_else(|| format!("No .gguf model file was found in {}", path.display()));
         }
         if path.is_file() {
             return Ok(path);
@@ -126,17 +125,10 @@ pub fn load(model: &str) -> Result<Engine, String> {
 
     quiet_engine_logs();
     let started = Instant::now();
-    let model = Model::load(&path).map_err(|e| {
-        format!(
-            "Failed to load the local model at {}: {e}",
-            path.display()
-        )
-    })?;
+    let model = Model::load(&path)
+        .map_err(|e| format!("Failed to load the local model at {}: {e}", path.display()))?;
     let Ok(capabilities) = model.capabilities() else {
-        return Err(format!(
-            "{} is not a speech-to-text model.",
-            path.display()
-        ));
+        return Err(format!("{} is not a speech-to-text model.", path.display()));
     };
     let stream_options = capabilities
         .supports_streaming
@@ -167,11 +159,13 @@ pub fn load(model: &str) -> Result<Engine, String> {
 /// streaming families reject this extension and keep their defaults.
 fn probe_stream_options(model: &Model) -> StreamOptions {
     let low_latency = StreamOptions {
-        family: Some(StreamExtension::ParakeetBuffered(ParakeetBufferedStreamOptions {
-            left_ms: Some(5600),
-            chunk_ms: Some(LIVE_CHUNK_MS),
-            right_ms: Some(LIVE_RIGHT_MS),
-        })),
+        family: Some(StreamExtension::ParakeetBuffered(
+            ParakeetBufferedStreamOptions {
+                left_ms: Some(5600),
+                chunk_ms: Some(LIVE_CHUNK_MS),
+                right_ms: Some(LIVE_RIGHT_MS),
+            },
+        )),
         ..Default::default()
     };
     // A stream opened and dropped here costs no audio.
@@ -210,7 +204,10 @@ pub fn preload(model: &str) {
 /// Unload the model if it was loaded from inside `dir` (before deleting files).
 pub fn forget(dir: &Path) {
     if let Ok(mut loaded) = LOADED.lock() {
-        if loaded.as_ref().is_some_and(|current| current.path.starts_with(dir)) {
+        if loaded
+            .as_ref()
+            .is_some_and(|current| current.path.starts_with(dir))
+        {
             *loaded = None;
         }
     }
@@ -433,7 +430,9 @@ fn run_live(
 
         // Coalesce everything queued so a slow feed never falls behind chunk by chunk.
         let mut pcm = Vec::new();
-        let mut messages = first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok()));
+        let mut messages = first
+            .into_iter()
+            .chain(std::iter::from_fn(|| rx.try_recv().ok()));
         for message in &mut messages {
             match message {
                 LiveMessage::Audio(chunk) => {
@@ -565,7 +564,11 @@ mod tests {
         let input: Vec<f32> = (0..48_000).map(|i| (i as f32 * 0.01).sin()).collect();
         let whole = resample_in_chunks(&input, 48_000, input.len());
         let pieces = resample_in_chunks(&input, 48_000, 441);
-        assert!((whole.len() as i64 - 16_000).abs() <= 1, "got {}", whole.len());
+        assert!(
+            (whole.len() as i64 - 16_000).abs() <= 1,
+            "got {}",
+            whole.len()
+        );
         assert!((whole.len() as i64 - pieces.len() as i64).abs() <= 1);
         for (a, b) in whole.iter().zip(&pieces) {
             assert!((a - b).abs() < 1e-4);
@@ -630,7 +633,8 @@ mod tests {
 
         // Same audio through the live path, in 10 ms chunks at 48 kHz-like pacing.
         let pcm = load_wav_16k_mono(Path::new(&audio)).unwrap();
-        let session = LiveSession::start(&model, "en", |c, t| eprintln!("live: [{c}] [{t}]")).unwrap();
+        let session =
+            LiveSession::start(&model, "en", |c, t| eprintln!("live: [{c}] [{t}]")).unwrap();
         let sender = session.audio_sender();
         let paced = std::env::var("YAP_TEST_PACED").is_ok();
         for chunk in pcm.chunks(160) {

@@ -942,7 +942,10 @@ mod tests {
             let user = body["messages"][1]["content"].as_str().unwrap();
             assert!(user.starts_with("Transform the following dictated text"));
             assert!(user.ends_with(&format!("Dictated text:\n{text}")));
-            assert!(!user.contains("<transcript"), "no XML wrapper that could leak into pasted text");
+            assert!(
+                !user.contains("<transcript"),
+                "no XML wrapper that could leak into pasted text"
+            );
             assert_eq!(body["format"], crate::model_output::text_schema());
         }
     }

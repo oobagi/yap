@@ -486,7 +486,11 @@ impl AnimState {
 
         // -- Hover --
         self.hover_progress
-            .set_target(if shows_hover_controls(state) { 1.0 } else { 0.0 });
+            .set_target(if shows_hover_controls(state) {
+                1.0
+            } else {
+                0.0
+            });
 
         // -- Bar heights --
         let is_processing = state.mode == "processing";
@@ -1368,7 +1372,13 @@ fn overlay_geometry(state: &OverlayState, anim: Option<&AnimState>) -> OverlayGe
         });
     let hover_progress = anim
         .map(|a| a.hover_progress.val().clamp(0.0, 1.0))
-        .unwrap_or_else(|| if shows_hover_controls(state) { 1.0 } else { 0.0 });
+        .unwrap_or_else(|| {
+            if shows_hover_controls(state) {
+                1.0
+            } else {
+                0.0
+            }
+        });
     let pill_h = if is_expanded {
         EXPANDED_PILL_H
     } else {

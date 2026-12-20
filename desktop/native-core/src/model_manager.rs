@@ -27,7 +27,8 @@ pub const ENGINE_VERSION: &str = "0.6.0";
 /// The catalog schema this build understands.
 const CATALOG_SCHEMA: u64 = 2;
 const BUNDLED_CATALOG: &str = include_str!("../catalog/catalog.json");
-const REMOTE_CATALOG_URL: &str = "https://cdn.jsdelivr.net/npm/@handy-computer/models@0/catalog.json";
+const REMOTE_CATALOG_URL: &str =
+    "https://cdn.jsdelivr.net/npm/@handy-computer/models@0/catalog.json";
 const REMOTE_CATALOG_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -219,8 +220,7 @@ fn set_catalog(catalog: LoadedCatalog) {
 }
 
 fn bundled_catalog() -> LoadedCatalog {
-    parse_catalog(BUNDLED_CATALOG, None)
-        .expect("bundled model catalog must parse")
+    parse_catalog(BUNDLED_CATALOG, None).expect("bundled model catalog must parse")
 }
 
 fn load_cached_catalog() -> Option<LoadedCatalog> {
@@ -315,7 +315,11 @@ pub fn list_local_models() -> Result<LocalModelList, String> {
         if !model_dir.is_dir() {
             continue;
         }
-        let Some(id) = model_dir.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+        let Some(id) = model_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+        else {
             continue;
         };
         let Some(path) = model_file_in(&model_dir) else {
@@ -464,7 +468,9 @@ pub fn download_local_model(
     match result {
         Ok(installed) => {
             let size = installed.size_bytes;
-            emit(progress_event(&id, &quant, &file_name, "finished", size, size));
+            emit(progress_event(
+                &id, &quant, &file_name, "finished", size, size,
+            ));
             Ok(installed)
         }
         Err(_) if cancel.load(Ordering::SeqCst) => {
@@ -502,11 +508,20 @@ fn download_inner(
     ));
 
     let status = |status: &str, transferred: u64| {
-        emit(progress_event(&model.id, quant, file_name, status, transferred, file.size));
+        emit(progress_event(
+            &model.id,
+            quant,
+            file_name,
+            status,
+            transferred,
+            file.size,
+        ));
     };
     status("started", 0);
     let progress = |transferred: u64| status("progress", transferred);
-    let result = run_async(download_to_temp(url, file.size, &temp_path, cancel, &progress));
+    let result = run_async(download_to_temp(
+        url, file.size, &temp_path, cancel, &progress,
+    ));
     let digest = match result {
         Ok(digest) => digest,
         Err(error) => {
@@ -615,11 +630,9 @@ async fn download_to_temp(
 }
 
 fn download_url(model: &CatalogModel, filename: &str) -> Result<Url, String> {
-    let valid_segment = |s: &str| {
-        !s.is_empty() && s != "." && s != ".." && !s.contains(['\\', '?', '#', ' '])
-    };
-    if model.repository.split('/').count() != 2 || !model.repository.split('/').all(valid_segment)
-    {
+    let valid_segment =
+        |s: &str| !s.is_empty() && s != "." && s != ".." && !s.contains(['\\', '?', '#', ' ']);
+    if model.repository.split('/').count() != 2 || !model.repository.split('/').all(valid_segment) {
         return Err(format!("{} has an invalid repository", model.name));
     }
     if !model.revision.chars().all(|c| c.is_ascii_alphanumeric()) || model.revision.is_empty() {
@@ -723,7 +736,10 @@ mod tests {
             .map(|m| m.id.as_str())
             .collect::<std::collections::HashSet<_>>();
         assert!(ids.contains("parakeet-unified-en-0.6b"));
-        assert!(!ids.contains("silero-vad-v6.2"), "non-speech models are hidden");
+        assert!(
+            !ids.contains("silero-vad-v6.2"),
+            "non-speech models are hidden"
+        );
     }
 
     #[test]
@@ -736,7 +752,11 @@ mod tests {
             let url = download_url(model, &file.filename).expect("valid download URL");
             assert!(url.as_str().contains(&model.revision));
             assert_eq!(file.sha256.len(), 64);
-            assert!(safe_id(&model.id).is_ok(), "{} must be a safe folder name", model.id);
+            assert!(
+                safe_id(&model.id).is_ok(),
+                "{} must be a safe folder name",
+                model.id
+            );
         }
     }
 
@@ -762,12 +782,16 @@ mod tests {
 
     #[test]
     fn rejects_other_schemas() {
-        let text = r#"{"schema": 3, "models": [{"id":"x","name":"x","repository":"a/b","revision":"c"}]}"#;
+        let text =
+            r#"{"schema": 3, "models": [{"id":"x","name":"x","repository":"a/b","revision":"c"}]}"#;
         assert!(parse_catalog(text, None).is_err());
     }
 
     #[test]
     fn local_file_name_strips_folders() {
-        assert_eq!(local_file_name("sub/dir/model-Q8_0.gguf"), "model-Q8_0.gguf");
+        assert_eq!(
+            local_file_name("sub/dir/model-Q8_0.gguf"),
+            "model-Q8_0.gguf"
+        );
     }
 }
