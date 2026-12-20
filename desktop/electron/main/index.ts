@@ -7,6 +7,7 @@ import { isAccessibilityPayload, PermissionSupervisor } from "./permissions";
 import { relaunchApp } from "./relaunch";
 import { YapCoreSidecar } from "./sidecar";
 import { installTray, refreshHistoryMenu } from "./tray";
+import { startBackgroundUpdateChecks } from "./updater";
 import {
   activateAppWindow,
   applyNativeAppearance,
@@ -41,6 +42,7 @@ app.whenReady().then(async () => {
       await sidecar.invoke(enabled ? "runtime.start" : "runtime.stop", {});
     },
   });
+  startBackgroundUpdateChecks();
   await createMainWindow();
   hideAppIfNoWindowsVisible();
   void sidecar.invoke("runtime.start", {}).catch((error) => {
@@ -73,6 +75,11 @@ async function handleSidecarEvent({
   if (target === "tray" || event === "history:changed" || event === "tray:refresh-history") {
     await refreshHistoryMenu();
     if (target === "tray") return;
+  }
+
+  if (event === "settings:open") {
+    await showAppWindow("settings");
+    return;
   }
 
   if (event === "settings:show-section") {
