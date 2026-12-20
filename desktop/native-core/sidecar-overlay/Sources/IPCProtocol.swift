@@ -35,16 +35,30 @@ struct IPCMessage: Decodable {
     let gradientEnabled: Bool?
     let alwaysVisible: Bool?
     let appearanceMode: String?
+    let holdForDrag: Bool?
+
+    // transcript (live text from a streaming model)
+    let committed: String?
+    let tentative: String?
+
+    #if DEBUG
+    // heldExpand (demo script only): card to open, counted from the newest,
+    // and how far its text is scrolled
+    let index: Int?
+    let offset: Double?
+    #endif
 }
 
 // MARK: - Outbound (Sidecar → Electron, stdout)
 
 struct IPCEvent: Encodable {
     let event: String
+    /// Only for held_paste: the card's full text. Omitted when nil.
+    var text: String? = nil
 }
 
-func sendEvent(_ name: String) {
-    let event = IPCEvent(event: name)
+func sendEvent(_ name: String, text: String? = nil) {
+    let event = IPCEvent(event: name, text: text)
     guard let data = try? JSONEncoder().encode(event),
           let json = String(data: data, encoding: .utf8) else { return }
     // stdout, newline-delimited

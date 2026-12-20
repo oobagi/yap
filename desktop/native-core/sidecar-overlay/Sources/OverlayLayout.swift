@@ -19,6 +19,7 @@ enum OverlayLayout {
 
     static let activePillCenterY: CGFloat = 410
     static let idlePillCenterY: CGFloat = 385
+    static let hoverPillCenterY: CGFloat = 395
     static let pillIdleContentWidth: CGFloat = 40
     static let pillIdleContentHeight: CGFloat = 8
     static let pillRegularContentWidth: CGFloat = 52
@@ -28,7 +29,6 @@ enum OverlayLayout {
     static let pillHandsFreeHorizontalPadding: CGFloat = 7
     static let pillVerticalPadding: CGFloat = 6
     static let pillIdleScale: CGFloat = 0.5
-    static let pillHoverScale: CGFloat = 0.58
     static let pillExpandedScale: CGFloat = 0.82
     static let pillHitPadding: CGFloat = 12
 
@@ -36,7 +36,5 @@ enum OverlayLayout {
     static let permissionCardHitWidth: CGFloat = 390
     static let permissionCardHitHeight: CGFloat = 160
 
-    static let hoverTooltipYOffset: CGFloat = -24
-    static let hoverTooltipTransitionYOffset: CGFloat = 4
     static let recordingTimerVisibleAfter: TimeInterval = 10
 }

@@ -16,9 +16,9 @@
   import './settings.css';
   import { onDestroy } from 'svelte';
   import CustomInstructions from './CustomInstructions.svelte';
+  import LocalModelPicker from './LocalModelPicker.svelte';
   import {
     checkForRuntimeUpdate,
-    confirmRuntime,
     hideWindow,
     invokeRuntime,
     invokeRuntimeOptional,
@@ -54,11 +54,9 @@
     type OllamaModelList,
     type OllamaModelSummary,
     type SectionId,
-    type WhisperDownloadEvent,
-    type WhisperModelList,
-    type WhisperModelSummary,
     type UpdateStatus,
   } from './metadata';
+  import { confirmAction, errorMessage, progressPercent } from './util';
 
   // ── Provider Metadata ─────────────────────────────────────────────────
 
@@ -67,7 +65,7 @@
   const isMac = userAgent.includes('macintosh') || userAgent.includes('mac os');
   const hasNativeRuntime = isNativeRuntime();
   const defaultHotkey = isWindows ? 'capslock' : 'fn';
-  const defaultTxProvider = isWindows ? 'localwhisper' : 'none';
+  const defaultTxProvider = isWindows ? 'local' : 'none';
   const buildLabel = `v${__APP_VERSION__} (${__GIT_COMMIT_SHORT__})`;
   const buildUrl = __GITHUB_COMMIT_URL__;
 
@@ -89,6 +87,7 @@
   let microphones = $state<string[]>([]);
   let selectedMic = $state('');
   let pressEnterAfterPaste = $state(false);
+  let holdForDrag = $state(false);
 
   // Transcription
   let txProvider = $state(defaultTxProvider);
@@ -97,17 +96,6 @@
   let txLanguage = $state('auto');
   let showTxApiKey = $state(false);
   let lastTxProvider = defaultTxProvider;
-  let whisperModelList = $state<WhisperModelList | null>(null);
-  let whisperModelsLoading = $state(false);
-  let whisperModelsLoaded = $state(false);
-  let whisperModelsError = $state('');
-  let whisperSearchQuery = $state('');
-  let whisperSearchResults = $state<WhisperModelSummary[]>([]);
-  let whisperSearchLoading = $state(false);
-  let whisperSearchError = $state('');
-  let whisperDownloadEvent = $state<WhisperDownloadEvent | null>(null);
-  let pendingWhisperUseAfterDownload = $state<string | null>(null);
-
   // Transcription provider options
   let dgSmartFormat = $state(true);
   let dgKeywords = $state('');
@@ -198,16 +186,6 @@
   let txProviderRequiresApiKey = $derived(transcriptionProviderRequiresApiKey(txProvider));
   let hasFmtProvider = $derived(fmtProvider !== 'none');
   let fmtProviderRequiresApiKey = $derived(formattingProviderRequiresApiKey(fmtProvider));
-  let txModelLabel = $derived(txProviderRequiresApiKey ? 'Model' : 'Model Spec');
-  let txModelDescription = $derived.by(() => {
-    if (txProviderRequiresApiKey) {
-      return `Override the default model, or leave empty to use ${txDefaultModels[txProvider] ?? 'none'}.`;
-    }
-    if (txProvider === 'localwhisper') {
-      return 'Use a whisper.cpp GGML model path, or an id stored in Yap model folders such as base.en.';
-    }
-    return 'Provide a local model path or spec for this provider.';
-  });
 
   let canShareApiKey = $derived.by(() => {
     if (!hasTxProvider || !hasFmtProvider || !fmtProviderRequiresApiKey) return false;
@@ -223,10 +201,7 @@
 
   let currentStyleData = $derived(styleData[fmtStyle] ?? styleData.formatted);
   let effectiveOllamaModelId = $derived(fmtModel.trim());
-  let effectiveWhisperModelId = $derived(txModel.trim());
-  let selectedWhisperModel = $derived.by(() => (
-    whisperModelList?.models.find((model) => model.id === effectiveWhisperModelId || model.path === txModel.trim()) ?? null
-  ));
+  let txSpeechLocale = $derived(languageOptionFor(txLanguage).speechLocale);
 
   function languageOptionFor(value: string) {
     return languageOptions.find((option) => option.value === value) ?? languageOptions[0];
@@ -269,6 +244,7 @@
         hotkey = cfg.hotkey;
         selectedMic = cfg.audioDevice ?? '';
         pressEnterAfterPaste = cfg.pressEnterAfterPaste ?? false;
+        holdForDrag = cfg.holdForDrag ?? false;
         txProvider = isWindows && cfg.txProvider === 'none' ? defaultTxProvider : cfg.txProvider;
         txApiKey = cfg.txApiKey;
         txModel = cfg.txModel;
@@ -321,148 +297,6 @@
     }
   }
 
-  async function loadWhisperModels() {
-    if (!hasNativeRuntime) return;
-
-    whisperModelsLoading = true;
-    whisperModelsError = '';
-    try {
-      const result = await invokeRuntimeOptional<WhisperModelList>('models.whisper.list', undefined, 10000);
-      if (!result) {
-        whisperModelsError = 'Could not load Local Whisper models.';
-        whisperModelsLoaded = true;
-        return;
-      }
-      whisperModelList = result;
-      whisperModelsLoaded = true;
-    } catch (error) {
-      whisperModelsError = error instanceof Error ? error.message : String(error);
-      whisperModelsLoaded = true;
-      console.error('Failed to load Whisper models:', error);
-    } finally {
-      whisperModelsLoading = false;
-    }
-  }
-
-  async function searchWhisperModels() {
-    const query = whisperSearchQuery.trim();
-    if (!hasNativeRuntime || query.length < 2) {
-      whisperSearchResults = [];
-      return;
-    }
-
-    whisperSearchLoading = true;
-    whisperSearchError = '';
-    try {
-      whisperSearchResults = await invokeRuntime<WhisperModelSummary[]>('models.whisper.search', { query });
-    } catch (error) {
-      whisperSearchError = error instanceof Error ? error.message : String(error);
-      whisperSearchResults = [];
-      console.error('Failed to search Whisper models:', error);
-    } finally {
-      whisperSearchLoading = false;
-    }
-  }
-
-  async function downloadWhisperModel(model: WhisperModelSummary, useAfterDownload = true) {
-    if (!hasNativeRuntime || !model.url || isAnyWhisperDownloadActive()) return;
-
-    whisperModelsError = '';
-    whisperDownloadEvent = {
-      id: model.id,
-      fileName: model.fileName,
-      status: 'started',
-      total: model.sizeBytes,
-    };
-    pendingWhisperUseAfterDownload = useAfterDownload ? model.id : null;
-
-    try {
-      await invokeRuntime('models.whisper.download', {
-        id: model.id,
-        url: model.url,
-        fileName: model.fileName,
-        expectedSize: model.sizeBytes,
-      });
-    } catch (error) {
-      whisperModelsError = error instanceof Error ? error.message : String(error);
-      pendingWhisperUseAfterDownload = null;
-      console.error('Failed to download Whisper model:', error);
-    }
-  }
-
-  async function useWhisperModel(model: WhisperModelSummary) {
-    txModel = model.id;
-  }
-
-  async function deleteWhisperModel(model: WhisperModelSummary) {
-    if (!hasNativeRuntime || !model.installed) return;
-
-    const confirmed = await confirmAction(
-      `Delete ${model.name}? This only removes the cached model file from Yap.`,
-      'Delete'
-    );
-    if (!confirmed) return;
-
-    try {
-      await invokeRuntime('models.whisper.delete', { fileName: model.fileName });
-      if (txModel === model.id || txModel === model.path) {
-        txModel = '';
-      }
-      whisperModelsLoaded = false;
-      await loadWhisperModels();
-    } catch (error) {
-      whisperModelsError = error instanceof Error ? error.message : String(error);
-      console.error('Failed to delete Whisper model:', error);
-    }
-  }
-
-  async function revealWhisperModels() {
-    if (!hasNativeRuntime) return;
-
-    try {
-      await invokeRuntime('models.whisper.reveal');
-    } catch (error) {
-      whisperModelsError = error instanceof Error ? error.message : String(error);
-      console.error('Failed to reveal Whisper model folder:', error);
-    }
-  }
-
-  function isSelectedWhisperModel(model: WhisperModelSummary): boolean {
-    const modelValue = txModel.trim();
-    if (!modelValue && model.id === txDefaultModels.localwhisper) return true;
-    return modelValue === model.id || modelValue === model.path;
-  }
-
-  function isDownloadingWhisperModel(model: WhisperModelSummary): boolean {
-    return (
-      whisperDownloadEvent?.fileName === model.fileName &&
-      (whisperDownloadEvent.status === 'started' || whisperDownloadEvent.status === 'progress')
-    );
-  }
-
-  function isAnyWhisperDownloadActive(): boolean {
-    return whisperDownloadEvent?.status === 'started' || whisperDownloadEvent?.status === 'progress';
-  }
-
-  function whisperDownloadProgress(model: WhisperModelSummary): number {
-    if (!isDownloadingWhisperModel(model)) return 0;
-    const event = whisperDownloadEvent;
-    if (!event) return 0;
-    if (event.percent !== undefined) return clampPercent(event.percent);
-    if (!event.total || !event.transferred) return 0;
-    return clampPercent((event.transferred / event.total) * 100);
-  }
-
-  function whisperDownloadLabel(model: WhisperModelSummary): string {
-    const event = isDownloadingWhisperModel(model) ? whisperDownloadEvent : null;
-    if (!event) return '';
-    if (event.total && event.transferred !== undefined) {
-      return `${formatBytes(event.transferred)} of ${formatBytes(event.total)}`;
-    }
-    if (event.transferred !== undefined) return formatBytes(event.transferred);
-    return 'Starting';
-  }
-
   function ollamaModelMeta(model: OllamaModelSummary): string {
     return [model.sizeLabel, model.libraryInfo, model.details].filter(Boolean).join(' · ');
   }
@@ -491,8 +325,7 @@
       ollamaModelsLoaded = true;
       ollamaModelsError = result.serviceError ?? '';
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      ollamaModelList = unavailableOllamaModelList(message);
+      ollamaModelList = unavailableOllamaModelList(errorMessage(error));
       ollamaModelsError = '';
       ollamaModelsLoaded = true;
     } finally {
@@ -522,7 +355,7 @@
       ollamaSearchedQuery = query;
     } catch (error) {
       if (query !== ollamaSearchQuery.trim()) return;
-      ollamaSearchError = error instanceof Error ? error.message : String(error);
+      ollamaSearchError = errorMessage(error);
     } finally {
       ollamaSearchLoading = false;
     }
@@ -540,7 +373,7 @@
     try {
       await invokeRuntime('models.ollama.pull', { id: model.id });
     } catch (error) {
-      ollamaModelsError = error instanceof Error ? error.message : String(error);
+      ollamaModelsError = errorMessage(error);
       pendingOllamaUseAfterDownload = null;
       ollamaDownloadEvent = { id: model.id, model: model.id, status: 'error', error: ollamaModelsError };
     }
@@ -566,7 +399,7 @@
       ollamaModelsLoaded = false;
       await loadOllamaModels();
     } catch (error) {
-      ollamaModelsError = error instanceof Error ? error.message : String(error);
+      ollamaModelsError = errorMessage(error);
     }
   }
 
@@ -614,6 +447,7 @@
       hotkey,
       audioDevice: selectedMic,
       pressEnterAfterPaste,
+      holdForDrag,
       txProvider,
       txApiKey,
       txModel,
@@ -673,6 +507,7 @@
     hotkey;
     selectedMic;
     pressEnterAfterPaste;
+    holdForDrag;
     txProvider;
     txApiKey;
     txModel;
@@ -696,12 +531,6 @@
     fmtUseSameKey;
 
     scheduleSave();
-  });
-
-  $effect(() => {
-    if (txProvider === 'localwhisper' && !whisperModelsLoaded && !whisperModelsLoading) {
-      void loadWhisperModels();
-    }
   });
 
   $effect(() => {
@@ -1121,9 +950,7 @@
 
   function updateProgress(): number {
     if (updateStatus === 'ready') return 100;
-    if (updatePercent !== null) return clampPercent(updatePercent);
-    if (!updateTotal || updateTotal <= 0) return 0;
-    return clampPercent((updateDownloaded / updateTotal) * 100);
+    return progressPercent(updateDownloaded, updateTotal, updatePercent);
   }
 
   function updateProgressLabel(): string {
@@ -1131,10 +958,6 @@
     if (!updateTotal && updatePercent !== null) return `${updateProgress()}%`;
     if (!updateTotal) return formatBytes(updateDownloaded);
     return `${formatBytes(updateDownloaded)} of ${formatBytes(updateTotal)}`;
-  }
-
-  function clampPercent(value: number): number {
-    return Math.max(0, Math.min(100, Math.round(value)));
   }
 
   function positiveNumber(value: unknown): number | null {
@@ -1153,7 +976,7 @@
   }
 
   function updaterErrorMessage(error: unknown): string {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     if (message.includes('latest-mac.yml') || message.includes('latest.yml') || message.includes('update metadata')) {
       return 'No signed update metadata is available for this release.';
     }
@@ -1239,15 +1062,6 @@
     }
   }
 
-  async function confirmAction(message: string, okLabel: string): Promise<boolean> {
-    return confirmRuntime(message, {
-      title: 'Yap',
-      kind: 'warning',
-      okLabel,
-      cancelLabel: 'Cancel',
-    });
-  }
-
   async function confirmReset(message: string): Promise<boolean> {
     return confirmAction(message, 'Reset');
   }
@@ -1261,6 +1075,7 @@
     hotkey = defaultHotkey;
     selectedMic = '';
     pressEnterAfterPaste = false;
+    holdForDrag = false;
     txProvider = defaultTxProvider;
     txApiKey = '';
     txModel = '';
@@ -1301,17 +1116,12 @@
   let unlistenShowHistory: (() => void) | undefined;
   let unlistenShowUpdates: (() => void) | undefined;
   let unlistenHistoryCleared: (() => void) | undefined;
-  let unlistenWhisperDownload: (() => void) | undefined;
   let unlistenOllamaDownload: (() => void) | undefined;
 
   if (hasNativeRuntime) {
     onRuntimeFocusChanged((focused) => {
       if (focused) {
         void refreshConfig();
-        if (txProvider === 'localwhisper') {
-          whisperModelsLoaded = false;
-          void loadWhisperModels();
-        }
         if (fmtProvider === 'ollama') {
           ollamaModelsLoaded = false;
           void loadOllamaModels();
@@ -1382,24 +1192,6 @@
         unlistenHistoryCleared = fn;
       });
 
-    listenRuntimeEvent<WhisperDownloadEvent>('models:download', (payload) => {
-      whisperDownloadEvent = payload;
-      if (payload.status === 'finished') {
-        if (txProvider === 'localwhisper' && pendingWhisperUseAfterDownload === payload.id) {
-          txModel = payload.id;
-        }
-        pendingWhisperUseAfterDownload = null;
-        whisperModelsLoaded = false;
-        void loadWhisperModels();
-      } else if (payload.status === 'error') {
-        whisperModelsError = payload.error ?? 'Model download failed.';
-        pendingWhisperUseAfterDownload = null;
-      }
-    })
-      .then((fn) => {
-        unlistenWhisperDownload = fn;
-      });
-
     listenRuntimeEvent<OllamaDownloadEvent>('models:ollama-download', (payload) => {
       ollamaDownloadEvent = payload;
       if (payload.status === 'finished') {
@@ -1427,7 +1219,6 @@
     unlistenShowHistory?.();
     unlistenShowUpdates?.();
     unlistenHistoryCleared?.();
-    unlistenWhisperDownload?.();
     unlistenOllamaDownload?.();
     if (saveTimer) clearTimeout(saveTimer);
     for (const timeout of copyTimeouts.values()) {
@@ -1566,10 +1357,26 @@
 
               <div class="field-divider"></div>
 
+              {#if isMac}
+                <div class="toggle-row">
+                  <div class="toggle-info">
+                    <span class="toggle-label">Drag to place</span>
+                    <span class="toggle-description">Keep each transcription above the pill instead of pasting it. Drag it into any text field, tap your hotkey to paste the newest one, or flick it away.</span>
+                  </div>
+                  <label class="toggle-switch">
+                    <input type="checkbox" bind:checked={holdForDrag} />
+                    <span class="toggle-track"></span>
+                    <span class="toggle-thumb"></span>
+                  </label>
+                </div>
+
+                <div class="field-divider"></div>
+              {/if}
+
               <div class="toggle-row">
                 <div class="toggle-info">
-                  <span class="toggle-label">Press Enter after paste</span>
-                  <span class="toggle-description">Paste the transcription, then press Enter.</span>
+                  <span class="toggle-label">{isMac && holdForDrag ? 'Press Enter after placing' : 'Press Enter after paste'}</span>
+                  <span class="toggle-description">{isMac && holdForDrag ? 'Press Enter right after a card is dropped or pasted, to send it.' : 'Paste the transcription, then press Enter.'}</span>
                 </div>
                 <label class="toggle-switch">
                   <input type="checkbox" bind:checked={pressEnterAfterPaste} />
@@ -1737,168 +1544,15 @@
                   </div>
                 {/if}
 
-                {#if txProvider === 'localwhisper'}
-                  <div class="field-row">
-                    <div class="local-models-header">
-                      <div class="field-copy">
-                        <span class="field-label">Local Models</span>
-                        <span class="field-description">
-                          Whisper models are stored in Yap's cache and are not bundled with the app.
-                        </span>
-                      </div>
-                      <button class="btn" type="button" onclick={revealWhisperModels}>Reveal</button>
-                    </div>
-
-                    {#if whisperModelsLoading && !whisperModelList}
-                      <div class="history-empty-state">
-                        <span>Loading models...</span>
-                      </div>
-                    {:else if whisperModelList && whisperModelList.models.length === 0}
-                      <div class="history-empty-state">
-                        <span>No models installed. Search Hugging Face below to download one, or enter a model path.</span>
-                      </div>
-                    {:else if whisperModelList}
-                      <div class="model-list">
-                        {#each whisperModelList.models as model}
-                          <div class="model-row" class:selected={isSelectedWhisperModel(model)}>
-                            <div class="model-main">
-                              <div class="model-title-row">
-                                <span class="model-name">{model.name}</span>
-                                {#if model.installed}
-                                  <span class="model-status installed">Installed</span>
-                                {:else}
-                                  <span class="model-status">Not installed</span>
-                                {/if}
-                              </div>
-                              <span class="field-description">{model.sizeLabel || model.fileName}</span>
-                              {#if isDownloadingWhisperModel(model)}
-                                <div
-                                  class="model-progress"
-                                  role="progressbar"
-                                  aria-label={`Download progress for ${model.name}`}
-                                  aria-valuemin="0"
-                                  aria-valuemax="100"
-                                  aria-valuenow={whisperDownloadProgress(model)}
-                                >
-                                  <div class="model-progress-header">
-                                    <span>{whisperDownloadLabel(model)}</span>
-                                    <span>{whisperDownloadProgress(model)}%</span>
-                                  </div>
-                                  <div class="update-progress-track">
-                                    <div class="update-progress-fill" style={`width: ${whisperDownloadProgress(model)}%`}></div>
-                                  </div>
-                                </div>
-                              {/if}
-                            </div>
-                            <div class="model-actions">
-                              {#if model.installed}
-                                <button
-                                  class="btn"
-                                  class:btn-primary={isSelectedWhisperModel(model)}
-                                  type="button"
-                                  aria-label={`Use model ${model.name}`}
-                                  onclick={() => useWhisperModel(model)}
-                                  disabled={isSelectedWhisperModel(model)}
-                                >
-                                  {isSelectedWhisperModel(model) ? 'Using' : 'Use'}
-                                </button>
-                                <button
-                                  class="btn btn-danger"
-                                  type="button"
-                                  aria-label={`Delete model ${model.name}`}
-                                  onclick={() => deleteWhisperModel(model)}
-                                >
-                                  Delete
-                                </button>
-                              {:else}
-                                <button
-                                  class="btn"
-                                  type="button"
-                                  aria-label={`Download model ${model.name}`}
-                                  disabled={!model.url || isAnyWhisperDownloadActive()}
-                                  onclick={() => downloadWhisperModel(model)}
-                                >
-                                  {isDownloadingWhisperModel(model) ? 'Downloading' : 'Download'}
-                                </button>
-                              {/if}
-                            </div>
-                          </div>
-                        {/each}
-                      </div>
-                    {/if}
-
-                    {#if whisperModelsError}
-                      <span class="field-description update-error">{whisperModelsError}</span>
-                    {/if}
-                  </div>
-
-                  <div class="field-row">
-                    <span class="field-label">Search Hugging Face</span>
-                    <div class="model-search-row">
-                      <input
-                        class="input"
-                        type="text"
-                        placeholder="Search compatible GGML Whisper models"
-                        bind:value={whisperSearchQuery}
-                        onkeydown={(event) => {
-                          if (event.key === 'Enter') void searchWhisperModels();
-                        }}
-                      />
-                      <button
-                        class="btn"
-                        type="button"
-                        disabled={whisperSearchLoading || whisperSearchQuery.trim().length < 2}
-                        onclick={searchWhisperModels}
-                      >
-                        {whisperSearchLoading ? 'Searching' : 'Search'}
-                      </button>
-                    </div>
-                    {#if whisperSearchError}
-                      <span class="field-description update-error">{whisperSearchError}</span>
-                    {/if}
-                    {#if whisperSearchResults.length > 0}
-                      <div class="model-list compact">
-                        {#each whisperSearchResults as model}
-                          <div class="model-row">
-                            <div class="model-main">
-                              <div class="model-title-row">
-                                <span class="model-name">{model.name}</span>
-                                <span class="model-status">Hugging Face</span>
-                              </div>
-                              <span class="field-description">{model.fileName}</span>
-                            </div>
-                            <div class="model-actions">
-                              <button
-                                class="btn"
-                                type="button"
-                                aria-label={`Download model ${model.name}`}
-                                disabled={!model.url || isAnyWhisperDownloadActive()}
-                                onclick={() => downloadWhisperModel(model)}
-                              >
-                                {isDownloadingWhisperModel(model) ? 'Downloading' : 'Download'}
-                              </button>
-                            </div>
-                          </div>
-                        {/each}
-                      </div>
-                    {/if}
-                  </div>
-
-                  <div class="field-row">
-                    <span class="field-label">Manual model path</span>
-                    <input
-                      class="input"
-                      type="text"
-                      placeholder={selectedWhisperModel?.path ?? 'Enter a GGML .bin model path'}
-                      bind:value={txModel}
-                    />
-                    <span class="field-description">
-                      Choose a downloaded model above, or paste an absolute GGML .bin path. A model must be selected to use Local Whisper.
-                    </span>
-                  </div>
+                {#if txProvider === 'local'}
+                  <LocalModelPicker
+                    bind:model={txModel}
+                    speechLocale={txSpeechLocale}
+                    nativeRuntime={hasNativeRuntime}
+                  />
                 {:else}
                   <div class="field-row">
-                    <span class="field-label">{txModelLabel}</span>
+                    <span class="field-label">Model</span>
                     <input
                       class="input"
                       type="text"
@@ -1906,7 +1560,7 @@
                       bind:value={txModel}
                     />
                     <span class="field-description">
-                      {txModelDescription}
+                      Override the default model, or leave empty to use {txDefaultModels[txProvider] ?? 'none'}.
                     </span>
                   </div>
                 {/if}

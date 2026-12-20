@@ -215,7 +215,7 @@ export class YapCoreSidecar {
 }
 
 function isDownloadCommand(command: string): boolean {
-  return command === "models.whisper.download" || command === "models.ollama.pull";
+  return command === "models.local.download" || command === "models.ollama.pull";
 }
 
 function sidecarErrorMessage(error: SidecarResponseMessage["error"]): string {

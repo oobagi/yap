@@ -11,7 +11,7 @@ use hound::{SampleFormat, WavReader};
 
 use crate::log;
 
-const TARGET_SAMPLE_RATE: u32 = 16_000;
+const TARGET_SAMPLE_RATE: u32 = crate::local_engine::SAMPLE_RATE;
 const VAD_FRAME_LEN: usize = 256;
 const VAD_FRAME_MS: f32 = 16.0;
 const MIN_AUDIO_MS: f32 = 120.0;
@@ -88,7 +88,8 @@ pub fn pre_check(audio_path: &Path) -> bool {
     }
 }
 
-fn read_wav_mono(path: &Path) -> Result<(Vec<f32>, u32), String> {
+/// Mono samples and the sample rate of a WAV file.
+pub(crate) fn read_wav_mono(path: &Path) -> Result<(Vec<f32>, u32), String> {
     let mut reader = WavReader::open(path).map_err(|e| format!("failed to open WAV: {e}"))?;
     let spec = reader.spec();
     let channels = usize::from(spec.channels.max(1));
@@ -149,7 +150,7 @@ fn analyze_samples(samples: &[f32], sample_rate: u32) -> Result<SpeechActivity, 
     let mut vad_samples = if TARGET_SAMPLE_RATE == sample_rate {
         samples.to_vec()
     } else {
-        resample_linear(samples, sample_rate, TARGET_SAMPLE_RATE)
+        crate::local_engine::resample_to_16k(samples, sample_rate)
     };
 
     high_pass_filter(&mut vad_samples, TARGET_SAMPLE_RATE, HIGH_PASS_HZ);
@@ -207,26 +208,6 @@ struct FrameStats {
     rms: f32,
     peak: f32,
     zcr: f32,
-}
-
-fn resample_linear(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
-    if samples.is_empty() || from_rate == to_rate {
-        return samples.to_vec();
-    }
-
-    let output_len = ((samples.len() as f64 * to_rate as f64) / from_rate as f64).round() as usize;
-    let ratio = from_rate as f64 / to_rate as f64;
-    let mut out = Vec::with_capacity(output_len);
-
-    for i in 0..output_len {
-        let source_pos = i as f64 * ratio;
-        let left = source_pos.floor() as usize;
-        let right = (left + 1).min(samples.len() - 1);
-        let frac = (source_pos - left as f64) as f32;
-        out.push(samples[left] * (1.0 - frac) + samples[right] * frac);
-    }
-
-    out
 }
 
 fn high_pass_filter(samples: &mut [f32], sample_rate: u32, cutoff_hz: f32) {

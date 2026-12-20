@@ -57,6 +57,35 @@ static RECORDING: AtomicBool = AtomicBool::new(false);
 /// Whether recording is paused (hands-free mode).
 static PAUSED: AtomicBool = AtomicBool::new(false);
 
+/// Optional live consumer of the recorded audio (streaming transcription).
+/// Receives the same mono samples that go into the WAV file.
+static PCM_TAP: once_cell::sync::Lazy<Mutex<Option<crate::local_engine::LiveAudioSender>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(None));
+/// Mirrors `PCM_TAP.is_some()` so callbacks skip the lock when nobody listens.
+static PCM_TAP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Route recorded audio to a live transcription session (or stop with `None`).
+/// Set it before `start_recording` so the first words are not missed.
+pub fn set_pcm_tap(tap: Option<crate::local_engine::LiveAudioSender>) {
+    if let Ok(mut current) = PCM_TAP.lock() {
+        PCM_TAP_ACTIVE.store(tap.is_some(), Ordering::SeqCst);
+        *current = tap;
+    }
+}
+
+/// Hand samples to the live session; drops the tap once its worker has exited.
+fn send_to_pcm_tap(sample_rate: u32, samples: Vec<f32>) {
+    if let Ok(mut tap) = PCM_TAP.lock() {
+        let delivered = tap
+            .as_ref()
+            .is_some_and(|sender| sender.send(sample_rate, samples));
+        if !delivered {
+            *tap = None;
+            PCM_TAP_ACTIVE.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 /// The WAV file path for the current/last recording.
 static WAV_PATH: once_cell::sync::Lazy<Mutex<Option<PathBuf>>> =
     once_cell::sync::Lazy::new(|| Mutex::new(None));
@@ -414,7 +443,9 @@ fn process_audio_callback(
 
     // Write the whole callback that was already delivered before stop was
     // observed, so key release does not truncate the tail mid-buffer.
+    let mut to_tap = false;
     if !PAUSED.load(Ordering::Relaxed) {
+        to_tap = PCM_TAP_ACTIVE.load(Ordering::Relaxed);
         if let Ok(mut guard) = writer.lock() {
             if let Some(ref mut w) = *guard {
                 for &sample in &mono_samples {
@@ -429,7 +460,22 @@ fn process_audio_callback(
         }
     }
 
-    // Compute RMS level
+    update_levels(&mono_samples, sample_rate, levels, peak, fft_buffer);
+
+    // Last use of the samples, so they move into the tap without a copy.
+    if to_tap {
+        send_to_pcm_tap(sample_rate, mono_samples);
+    }
+}
+
+/// RMS level, peak, and FFT bars for the overlay meter.
+fn update_levels(
+    mono_samples: &[f32],
+    sample_rate: u32,
+    levels: &Arc<Mutex<AudioLevels>>,
+    peak: &Arc<Mutex<f32>>,
+    fft_buffer: &Arc<Mutex<Vec<f32>>>,
+) {
     let frame_count = mono_samples.len();
     if frame_count == 0 || STOP_FLAG.load(Ordering::Relaxed) {
         return;
@@ -448,7 +494,7 @@ fn process_audio_callback(
 
     // Accumulate samples for FFT
     if let Ok(mut buf) = fft_buffer.lock() {
-        buf.extend_from_slice(&mono_samples);
+        buf.extend_from_slice(mono_samples);
 
         // Process when we have enough samples
         if buf.len() >= FFT_SIZE {
