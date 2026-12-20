@@ -114,10 +114,13 @@ export async function createMainWindow(): Promise<BrowserWindow> {
 
   const window = createFramelessWindow("main", {
     title: "Yap",
-    width: 460,
-    height: 620,
-    minWidth: 360,
-    minHeight: 420,
+    width: 600,
+    height: 660,
+    minWidth: 600,
+    minHeight: 660,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
   });
 
   await loadRenderer(window, "main");

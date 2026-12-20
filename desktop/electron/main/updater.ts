@@ -1,9 +1,14 @@
 import { app, type WebContents } from "electron";
 import electronUpdater from "electron-updater";
+import { setTrayUpdateAvailable } from "./tray";
 import { allowWindowCloseForQuit } from "./windows";
 
 const { autoUpdater } = electronUpdater;
 const INSTALL_HANDOFF_TIMEOUT_MS = 120_000;
+const BACKGROUND_CHECK_DELAY_MS = 30_000;
+const BACKGROUND_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+let backgroundChecksStarted = false;
 
 type ElectronUpdate = {
   version: string;
@@ -34,13 +39,31 @@ export function configureUpdater(): void {
 }
 
 export async function checkForElectronUpdate(): Promise<ElectronUpdate | null> {
-  if (!app.isPackaged) return null;
+  if (!app.isPackaged) {
+    // Dev builds never find updates; this lets the tray dot be previewed.
+    const fakeVersion = process.env.YAP_DEV_FAKE_UPDATE?.trim();
+    setTrayUpdateAvailable(fakeVersion || null);
+    return null;
+  }
 
   const result = await autoUpdater.checkForUpdates();
-  if (!result?.isUpdateAvailable) return null;
-
-  const version = result?.updateInfo?.version;
+  const version = result?.isUpdateAvailable ? result.updateInfo?.version : undefined;
+  setTrayUpdateAvailable(version ?? null);
   return version ? { version } : null;
+}
+
+/** Checks shortly after launch and then once a day, to badge the tray icon. */
+export function startBackgroundUpdateChecks(): void {
+  if (backgroundChecksStarted) return;
+  backgroundChecksStarted = true;
+
+  const check = () => {
+    checkForElectronUpdate().catch((error: unknown) => {
+      console.warn("[yap-updater] background update check failed:", normalizeError(error).message);
+    });
+  };
+  setTimeout(check, app.isPackaged ? BACKGROUND_CHECK_DELAY_MS : 1_000).unref();
+  setInterval(check, BACKGROUND_CHECK_INTERVAL_MS).unref();
 }
 
 export async function downloadAndInstallElectronUpdate(sender: WebContents): Promise<null> {

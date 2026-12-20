@@ -59,6 +59,17 @@ pub enum OutMessage {
     OnboardingPress {
         pressed: bool,
     },
+    /// A finished transcription to keep in the drag stack instead of pasting.
+    Held {
+        text: String,
+    },
+    /// The hotkey was tapped with cards held: the overlay pops its newest card
+    /// and answers with a `held_paste` event carrying the text.
+    HeldPop,
+    Transcript {
+        committed: String,
+        tentative: String,
+    },
     Config {
         #[serde(rename = "gradientEnabled")]
         gradient_enabled: bool,
@@ -68,6 +79,8 @@ pub enum OutMessage {
         appearance_mode: String,
         #[serde(rename = "hotkeyLabel")]
         hotkey_label: String,
+        #[serde(rename = "holdForDrag")]
+        hold_for_drag: bool,
     },
 }
 
@@ -103,12 +116,12 @@ pub fn stop() {
 
 /// Spawn the sidecar overlay process for `yap-core`.
 #[cfg(target_os = "macos")]
-pub fn spawn_for_core(on_event: impl Fn(String) + Send + 'static) {
+pub fn spawn_for_core(on_event: impl Fn(String, Option<String>) + Send + 'static) {
     spawn_process(on_event);
 }
 
 #[cfg(target_os = "macos")]
-fn spawn_process(on_event: impl Fn(String) + Send + 'static) {
+fn spawn_process(on_event: impl Fn(String, Option<String>) + Send + 'static) {
     use std::process::{Command, Stdio};
 
     if CHILD_STDIN
@@ -130,7 +143,12 @@ fn spawn_process(on_event: impl Fn(String) + Send + 'static) {
     let mut child = match Command::new(&bin)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        // Dev builds pass the overlay's diagnostics through to the app log.
+        .stderr(if cfg!(debug_assertions) {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        })
         .spawn()
     {
         Ok(c) => c,
@@ -172,7 +190,8 @@ fn spawn_process(on_event: impl Fn(String) + Send + 'static) {
                 };
 
                 if let Some(event) = parsed["event"].as_str() {
-                    on_event(event.to_string());
+                    let text = parsed["text"].as_str().map(str::to_string);
+                    on_event(event.to_string(), text);
                 }
             }
 

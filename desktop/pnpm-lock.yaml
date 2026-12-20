@@ -17,6 +17,9 @@ importers:
         specifier: ^6.8.3
         version: 6.8.3
     devDependencies:
+      '@handy-computer/models':
+        specifier: ^0.5.0
+        version: 0.5.0
       '@sveltejs/adapter-static':
         specifier: ^3.0.6
         version: 3.0.10(@sveltejs/kit@2.59.0(@sveltejs/vite-plugin-svelte@5.1.1(svelte@5.54.1)(vite@6.4.2(@types/node@25.6.0)(jiti@2.7.0)))(svelte@5.54.1)(typescript@5.6.3)(vite@6.4.2(@types/node@25.6.0)(jiti@2.7.0)))
@@ -338,6 +341,10 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@handy-computer/models@0.5.0':
+    resolution: {integrity: sha512-AOlaCK6OSfDt3BegtP5dDRD8AjLDhRklpd2CRWwb1Io+83sb1KlwMWa7Nsw6AIm6aviytGdfwVjNLhjoIDu0rw==}
+    engines: {node: '>=20.10'}
 
   '@hapi/address@5.1.1':
     resolution: {integrity: sha512-A+po2d/dVoY7cYajycYI43ZbYMXukuopIsqCjh5QzsBCipDtdofHntljDlpccMjIfTy6UOkg+5KPriwYch2bXA==}
@@ -2152,6 +2159,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.25.12':
     optional: true
+
+  '@handy-computer/models@0.5.0': {}
 
   '@hapi/address@5.1.1':
     dependencies:

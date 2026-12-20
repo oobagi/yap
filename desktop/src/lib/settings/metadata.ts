@@ -7,6 +7,7 @@ export interface AppConfig {
   hotkey: string;
   audioDevice: string;
   pressEnterAfterPaste: boolean;
+  holdForDrag: boolean;
   txProvider: string;
   txApiKey: string;
   txModel: string;
@@ -16,6 +17,7 @@ export interface AppConfig {
   fmtStyle: string;
   fmtCustomPrompt: string;
   onboardingComplete: boolean;
+  setupComplete: boolean;
   dgSmartFormat: boolean;
   dgKeywords: string;
   dgLanguage: string;
@@ -44,33 +46,6 @@ export interface HistoryEntry {
   formattingModel?: string | null;
   formattingStyle: string | null;
   formattingInstruction?: string | null;
-}
-
-export interface WhisperModelSummary {
-  id: string;
-  name: string;
-  fileName: string;
-  source: 'huggingface' | 'installed';
-  url?: string;
-  sizeBytes?: number;
-  sizeLabel?: string;
-  installed: boolean;
-  path?: string;
-}
-
-export interface WhisperModelList {
-  cacheDir: string;
-  models: WhisperModelSummary[];
-}
-
-export interface WhisperDownloadEvent {
-  id: string;
-  fileName: string;
-  status: 'started' | 'progress' | 'finished' | 'error';
-  transferred?: number;
-  total?: number;
-  percent?: number;
-  error?: string;
 }
 
 export interface OllamaModelSummary {
@@ -110,7 +85,7 @@ interface ProviderOption {
 export function transcriptionProviders(isWindows: boolean): ProviderOption[] {
   return [
     { value: 'none', label: isWindows ? 'On-device (macOS 26+)' : 'On-device (macOS 26+)', disabled: isWindows },
-    { value: 'localwhisper', label: 'Local Whisper' },
+    { value: 'local', label: 'Local model' },
     { value: 'gemini', label: 'Gemini' },
     { value: 'openai', label: 'OpenAI' },
     { value: 'deepgram', label: 'Deepgram' },
@@ -140,7 +115,7 @@ export function formattingProviderRequiresApiKey(provider: string): boolean {
 
 export const txDefaultModels: Record<string, string> = {
   none: '',
-  localwhisper: '',
+  local: '',
   gemini: 'gemini-2.5-flash',
   openai: 'gpt-4o-transcribe',
   deepgram: 'nova-3',
@@ -198,7 +173,9 @@ export const modifierOrder = ['cmd', 'ctrl', 'option', 'shift', 'fn'];
 
 export const providerLabels: Record<string, string> = {
   none: 'On-device (macOS 26+)',
-  localwhisper: 'Local Whisper',
+  local: 'Local model',
+  // History entries saved before the local engine was renamed.
+  localwhisper: 'Local model',
   gemini: 'Gemini',
   openai: 'OpenAI',
   deepgram: 'Deepgram',
@@ -209,12 +186,12 @@ export const providerLabels: Record<string, string> = {
   ollama: 'Ollama',
 };
 
-export const settingsSections: Array<{ id: SectionId; label: string; description: string }> = [
-  { id: 'general', label: 'General', description: 'Hotkey, microphone, and app behavior' },
-  { id: 'transcription', label: 'Transcription', description: 'Transcription provider and model' },
-  { id: 'formatting', label: 'Formatting', description: 'Formatting provider and model' },
-  { id: 'history', label: 'History', description: 'Recent transcript history' },
-  { id: 'advanced', label: 'Advanced', description: 'Updates and defaults' },
+export const settingsSections: Array<{ id: SectionId; label: string }> = [
+  { id: 'general', label: 'General' },
+  { id: 'transcription', label: 'Transcription' },
+  { id: 'formatting', label: 'Formatting' },
+  { id: 'history', label: 'History' },
+  { id: 'advanced', label: 'Advanced' },
 ];
 
 export const backgroundAudioModes: Array<{ value: BackgroundAudioMode; label: string }> = [

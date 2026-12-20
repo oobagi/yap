@@ -11,6 +11,7 @@ use crate::config::{self, AppConfig};
 use crate::formatting::{self, FormattingOptions, FormattingProvider};
 use crate::history::{self, HistoryAppend};
 use crate::hotkey::{self, HotkeySpec};
+use crate::local_engine::{LiveOutcome, LiveSession};
 use crate::paste;
 use crate::transcription::{self, TranscriptionOptions, TranscriptionProvider};
 use crate::vad;
@@ -41,8 +42,6 @@ enum OnboardingStep {
     TryIt,
     DoubleTapTip,
     ClickTip,
-    ApiTip,
-    FormattingTip,
     Welcome,
 }
 
@@ -52,8 +51,6 @@ impl OnboardingStep {
             Self::TryIt => "tryIt",
             Self::DoubleTapTip => "doubleTapTip",
             Self::ClickTip => "clickTip",
-            Self::ApiTip => "apiTip",
-            Self::FormattingTip => "formattingTip",
             Self::Welcome => "welcome",
         }
     }
@@ -80,10 +77,15 @@ static ONBOARDING_HOLD_STARTED_AT: once_cell::sync::Lazy<Mutex<Option<Instant>>>
 static HANDS_FREE_RECORDING: once_cell::sync::Lazy<Mutex<bool>> =
     once_cell::sync::Lazy::new(|| Mutex::new(false));
 static IGNORE_PENDING_KEY_UP: AtomicBool = AtomicBool::new(false);
+/// Cards currently held in the overlay's drag pile (macOS, Drag to place).
+static HELD_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static RECORDING_GENERATION: AtomicU64 = AtomicU64::new(0);
 static HOST: once_cell::sync::Lazy<Mutex<Option<Arc<dyn DictationHost>>>> =
     once_cell::sync::Lazy::new(|| Mutex::new(None));
 static LEVEL_POLLER_STARTED: AtomicBool = AtomicBool::new(false);
+/// Live transcription for the current recording (streaming local models).
+static LIVE_SESSION: once_cell::sync::Lazy<Mutex<Option<LiveSession>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(None));
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub fn clear_runtime_cache() -> Result<crate::cache::CacheCleanupSummary, String> {
@@ -110,6 +112,9 @@ pub fn start(host: Arc<dyn DictationHost>) -> Result<(), String> {
 
     let cfg = config::get();
     let spec = HotkeySpec::parse(&cfg.hotkey);
+    if cfg.tx_provider == TranscriptionProvider::Local {
+        crate::local_engine::preload(&cfg.tx_model);
+    }
     RUNNING.store(true, Ordering::SeqCst);
     hotkey::start(spec);
     start_level_poller();
@@ -188,6 +193,7 @@ fn reset_active_runtime() {
         let _ = audio::stop_recording();
         audio_ducking::end();
     }
+    end_live_session();
     clear_recording_clock();
     if let Ok(mut peak) = PEAK_LEVEL.lock() {
         *peak = 0.0;
@@ -215,7 +221,7 @@ fn on_key_down() {
             OnboardingStep::TryIt => {
                 let _ = begin_press_to_record();
             }
-            OnboardingStep::ApiTip | OnboardingStep::FormattingTip | OnboardingStep::Welcome => {
+            OnboardingStep::Welcome => {
                 start_onboarding_hold(step);
             }
             OnboardingStep::DoubleTapTip | OnboardingStep::ClickTip => {}
@@ -242,8 +248,13 @@ fn begin_press_to_record() -> bool {
         *active_hands_free = false;
     }
     IGNORE_PENDING_KEY_UP.store(false, Ordering::SeqCst);
-    set_state(RuntimeState::PressPending);
-    play_sound(SOUND_START_PRESS);
+    // With held cards waiting, a quick tap means "paste the newest card", so
+    // stay invisible and silent until the press is long enough to be a recording.
+    let quiet = tap_pastes_held_card();
+    set_state_with_overlay(RuntimeState::PressPending, !quiet);
+    if !quiet {
+        play_sound(SOUND_START_PRESS);
+    }
 
     std::thread::Builder::new()
         .name("yap-core-hold-to-record-delay".into())
@@ -252,6 +263,9 @@ fn begin_press_to_record() -> bool {
             if state() != RuntimeState::PressPending || current_recording_generation() != generation
             {
                 return;
+            }
+            if quiet {
+                play_sound(SOUND_START_PRESS);
             }
             let _ = start_recording_for_generation(generation, false);
         })
@@ -299,6 +313,7 @@ fn start_recording_for_generation(generation: u64, hands_free: bool) -> bool {
     let cfg = config::get();
     let device = cfg.audio_device.trim();
     audio_ducking::begin(cfg.background_audio_mode());
+    begin_live_session(&cfg, generation);
 
     match audio::start_recording((!device.is_empty()).then_some(device)) {
         Ok(_) => {
@@ -325,6 +340,7 @@ fn start_recording_for_generation(generation: u64, hands_free: bool) -> bool {
             true
         }
         Err(error) => {
+            end_live_session();
             audio_ducking::end();
             emit_error("Recording failed", error);
             set_state(RuntimeState::Idle);
@@ -361,6 +377,7 @@ fn on_key_up() {
     if recording_elapsed_duration().as_millis() < 500 && peak < SILENCE_PEAK_THRESHOLD {
         clear_recording_clock();
         let _ = audio::stop_recording();
+        end_live_session();
         audio_ducking::end();
         begin_tap_pending("too short / quiet", false);
         return;
@@ -397,7 +414,7 @@ fn on_overlay_pill_click() {
         RuntimeState::Idle => {
             if let Some(step) = onboarding_step() {
                 if step == OnboardingStep::ClickTip && begin_hands_free_recording(false) {
-                    advance_onboarding_step(OnboardingStep::ApiTip);
+                    advance_onboarding_step(OnboardingStep::Welcome);
                 }
             } else {
                 let _ = begin_hands_free_recording(false);
@@ -455,13 +472,19 @@ fn begin_tap_pending(reason: &'static str, play_skip_sound: bool) {
         *active_hands_free = false;
     }
     IGNORE_PENDING_KEY_UP.store(false, Ordering::SeqCst);
-    set_state(RuntimeState::TapPending);
+    let quiet = play_skip_sound && tap_pastes_held_card();
+    set_state_with_overlay(RuntimeState::TapPending, !quiet);
 
     std::thread::Builder::new()
         .name("yap-core-tap-pending-grace".into())
         .spawn(move || {
             std::thread::sleep(SHORT_TAP_TIP_GRACE);
             if state() != RuntimeState::TapPending || current_recording_generation() != generation {
+                return;
+            }
+            if tap_pastes_held_card() {
+                set_state(RuntimeState::Idle);
+                pop_held_card();
                 return;
             }
             if play_skip_sound {
@@ -474,7 +497,8 @@ fn begin_tap_pending(reason: &'static str, play_skip_sound: bool) {
 }
 
 fn start_onboarding_if_needed(cfg: &AppConfig) {
-    if cfg.onboarding_complete {
+    // The setup window teaches the first recording; the pill tips follow it.
+    if cfg.onboarding_complete || !cfg.setup_complete {
         set_onboarding_step(None);
     } else {
         set_onboarding_step(Some(OnboardingStep::TryIt));
@@ -504,10 +528,7 @@ fn complete_onboarding_recording_action(expected: OnboardingStep, next: Onboardi
 }
 
 fn start_onboarding_hold(step: OnboardingStep) {
-    if !matches!(
-        step,
-        OnboardingStep::ApiTip | OnboardingStep::FormattingTip | OnboardingStep::Welcome
-    ) {
+    if step != OnboardingStep::Welcome {
         return;
     }
 
@@ -530,12 +551,7 @@ fn start_onboarding_hold(step: OnboardingStep) {
         }
 
         clear_onboarding_hold();
-        match step {
-            OnboardingStep::ApiTip => advance_onboarding_step(OnboardingStep::FormattingTip),
-            OnboardingStep::FormattingTip => advance_onboarding_step(OnboardingStep::Welcome),
-            OnboardingStep::Welcome => finalize_onboarding(),
-            _ => {}
-        }
+        finalize_onboarding();
     });
 }
 
@@ -553,12 +569,76 @@ fn finalize_onboarding() {
     set_onboarding_step(None);
 }
 
+/// Start live transcription when the selected local model streams. Audio is
+/// routed to it from the first callback; non-streaming models end up in batch.
+fn begin_live_session(cfg: &AppConfig, generation: u64) {
+    end_live_session();
+    // Skip models already known to be batch-only; an unloaded model is checked
+    // by the session worker instead.
+    if cfg.tx_provider != TranscriptionProvider::Local
+        || crate::local_engine::loaded_model_streams(&cfg.tx_model) == Some(false)
+    {
+        return;
+    }
+    emit_overlay_transcript("", "");
+    let on_text = move |committed: &str, tentative: &str| {
+        if current_recording_generation() == generation
+            && matches!(state(), RuntimeState::Recording | RuntimeState::Paused)
+        {
+            emit_overlay_transcript(committed, tentative);
+        }
+    };
+    match LiveSession::start(&cfg.tx_model, &cfg.oai_language, on_text) {
+        Ok(session) => {
+            audio::set_pcm_tap(Some(session.audio_sender()));
+            if let Ok(mut live) = LIVE_SESSION.lock() {
+                *live = Some(session);
+            }
+        }
+        Err(error) => crate::log::info(&format!("live transcription unavailable: {error}")),
+    }
+}
+
+fn take_live_session() -> Option<LiveSession> {
+    audio::set_pcm_tap(None);
+    LIVE_SESSION.lock().ok().and_then(|mut live| live.take())
+}
+
+/// Abandon any live session (cancelled or failed recording).
+fn end_live_session() {
+    if take_live_session().is_some() {
+        emit_overlay_transcript("", "");
+    }
+}
+
+/// Final text from the live session, or None to transcribe the WAV in batch.
+fn finish_live_session(session: LiveSession) -> Option<String> {
+    let started = Instant::now();
+    match session.finish() {
+        Ok(LiveOutcome::Text(text)) if !text.trim().is_empty() => {
+            crate::log::info(&format!(
+                "live transcription finished in {} ms",
+                started.elapsed().as_millis()
+            ));
+            Some(text)
+        }
+        Ok(_) => None,
+        Err(error) => {
+            crate::log::info(&format!("live transcription failed, using batch: {error}"));
+            None
+        }
+    }
+}
+
 fn stop_and_process() {
     set_state(RuntimeState::Processing);
     clear_recording_clock();
-    let wav_path = match audio::stop_recording() {
+    let wav_path = audio::stop_recording();
+    let live = take_live_session();
+    let wav_path = match wav_path {
         Ok(path) => path,
         Err(error) => {
+            drop(live);
             audio_ducking::end();
             emit_error("Recording failed", error);
             set_state(RuntimeState::Idle);
@@ -570,6 +650,7 @@ fn stop_and_process() {
     let peak = current_peak_level();
 
     if peak < SILENCE_PEAK_THRESHOLD {
+        drop(live);
         emit(
             "dictation:skipped",
             json!({
@@ -586,16 +667,21 @@ fn stop_and_process() {
         .spawn(move || {
             let cfg = config::get();
             if !vad::pre_check(&wav_path) {
+                drop(live);
                 emit("dictation:skipped", json!({ "reason": "no speech" }));
                 set_state(RuntimeState::Idle);
                 return;
             }
 
+            let live_text = live.and_then(finish_live_session);
+
             let result = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|error| format!("failed to start async runtime: {error}"))
-                .and_then(|runtime| runtime.block_on(process_audio_pipeline(&wav_path, &cfg)));
+                .and_then(|runtime| {
+                    runtime.block_on(process_audio_pipeline(&wav_path, &cfg, live_text))
+                });
 
             let keep_overlay_error = match result {
                 Ok(result) if !result.text.trim().is_empty() => {
@@ -604,10 +690,12 @@ fn stop_and_process() {
                         let _ = history::append(result.into_history_append(text.clone()));
                         emit("history:changed", Value::Null);
                     }
-                    if let Err(error) = paste::paste_text(&text, cfg.press_enter_after_paste) {
-                        emit_error("Paste failed", error);
+                    if hold_for_drag(&cfg) {
+                        #[cfg(target_os = "macos")]
+                        crate::sidecar::send(&crate::sidecar::OutMessage::Held { text });
+                        HELD_COUNT.fetch_add(1, Ordering::SeqCst);
                     } else {
-                        emit("dictation:pasted", json!({ "text": text }));
+                        paste_and_report(text, &cfg);
                     }
                     false
                 }
@@ -631,6 +719,59 @@ fn stop_and_process() {
             set_state_with_overlay(RuntimeState::Idle, !keep_overlay_error);
         })
         .ok();
+}
+
+/// Drag-to-place is macOS only for now; elsewhere the setting is ignored.
+fn hold_for_drag(cfg: &AppConfig) -> bool {
+    cfg!(target_os = "macos") && cfg.hold_for_drag
+}
+
+/// A single quick tap of the hotkey pastes the newest held card (when Drag to
+/// place is on and the pile is not empty) instead of being skipped.
+fn tap_pastes_held_card() -> bool {
+    HELD_COUNT.load(Ordering::SeqCst) > 0 && hold_for_drag(&config::get())
+}
+
+fn held_card_left() {
+    let _ = HELD_COUNT.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+        Some(count.saturating_sub(1))
+    });
+}
+
+fn pop_held_card() {
+    if state() != RuntimeState::Idle {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    crate::sidecar::send(&crate::sidecar::OutMessage::HeldPop);
+}
+
+/// Pastes a card the overlay popped, honoring "Press Enter after paste".
+fn paste_held_text(text: String) {
+    held_card_left();
+    std::thread::spawn(move || paste_and_report(text, &config::get()));
+}
+
+fn paste_and_report(text: String, cfg: &AppConfig) {
+    match paste::paste_text(&text, cfg.press_enter_after_paste) {
+        Ok(()) => emit("dictation:pasted", json!({ "text": text })),
+        Err(error) => emit_error("Paste failed", error),
+    }
+}
+
+/// A card was dropped into a text field; optionally send it right away.
+fn held_card_dropped() {
+    held_card_left();
+    let cfg = config::get();
+    if cfg.press_enter_after_paste {
+        std::thread::spawn(|| {
+            // Give the receiving app a moment to insert the dropped text.
+            std::thread::sleep(Duration::from_millis(200));
+            if let Err(error) = paste::simulate_enter() {
+                emit_error("Send failed", error);
+            }
+        });
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -707,6 +848,7 @@ impl ProcessedDictation {
 async fn process_audio_pipeline(
     wav_path: &PathBuf,
     cfg: &AppConfig,
+    live_text: Option<String>,
 ) -> Result<ProcessedDictation, String> {
     if cfg!(not(target_os = "macos")) && cfg.tx_provider == TranscriptionProvider::None {
         return Err("Choose an API provider in Settings".to_string());
@@ -732,7 +874,9 @@ async fn process_audio_pipeline(
         && cfg.fmt_provider == FormattingProvider::Gemini
         && cfg.tx_provider.can_also_format();
 
-    let raw_text = if use_oneshot {
+    let raw_text = if let Some(text) = live_text {
+        text
+    } else if use_oneshot {
         transcription::transcribe_gemini_oneshot(
             wav_path,
             &tx_options,
@@ -850,7 +994,7 @@ fn provider_settings_section_for_error(error: &str) -> Option<&'static str> {
     }
     if lower.contains("choose an api provider")
         || lower.contains("set up an api key")
-        || lower.contains("choose a local whisper model")
+        || lower.contains("choose a local model")
     {
         return Some("transcription");
     }
@@ -1079,7 +1223,7 @@ fn spawn_overlay(cfg: &AppConfig) {
 
 #[cfg(target_os = "windows")]
 fn spawn_overlay(cfg: &AppConfig) {
-    crate::win_overlay::spawn_for_core(|event| handle_overlay_event(event.to_string()));
+    crate::win_overlay::spawn_for_core(|event| handle_overlay_event(event.to_string(), None));
     emit_overlay_config(cfg);
 }
 
@@ -1103,9 +1247,11 @@ fn stop_overlay() {
 fn stop_overlay() {}
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn handle_overlay_event(event: String) {
+fn handle_overlay_event(event: String, text: Option<String>) {
     match event.as_str() {
         "ready" => {
+            // A fresh overlay process starts with an empty pile.
+            HELD_COUNT.store(0, Ordering::SeqCst);
             let cfg = config::get();
             emit_overlay_config(&cfg);
             emit_overlay_onboarding(onboarding_step());
@@ -1129,6 +1275,16 @@ fn handle_overlay_event(event: String) {
         }
         "pause" => on_overlay_pause(),
         "stop" => on_overlay_stop(),
+        "open_settings" => emit("settings:open", json!(null)),
+        "held_paste" => {
+            if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+                paste_held_text(text);
+            } else {
+                held_card_left();
+            }
+        }
+        "held_dropped" => held_card_dropped(),
+        "held_discarded" => held_card_left(),
         _ => {}
     }
 }
@@ -1140,6 +1296,7 @@ fn emit_overlay_config(cfg: &AppConfig) {
         always_visible: cfg.always_visible_pill,
         appearance_mode: cfg.appearance_mode.as_str().to_string(),
         hotkey_label: HotkeySpec::parse(&cfg.hotkey).label(),
+        hold_for_drag: cfg.hold_for_drag,
     });
 }
 
@@ -1207,6 +1364,22 @@ fn emit_overlay_levels(level: f32, bars: Vec<f32>, elapsed: f64) {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn emit_overlay_levels(_level: f32, _bars: Vec<f32>, _elapsed: f64) {}
+
+#[cfg(target_os = "macos")]
+fn emit_overlay_transcript(committed: &str, tentative: &str) {
+    crate::sidecar::send(&crate::sidecar::OutMessage::Transcript {
+        committed: committed.to_string(),
+        tentative: tentative.to_string(),
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn emit_overlay_transcript(committed: &str, tentative: &str) {
+    crate::win_overlay::set_transcript(committed, tentative);
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn emit_overlay_transcript(_committed: &str, _tentative: &str) {}
 
 #[cfg(target_os = "macos")]
 fn emit_overlay_error(message: &str) {
@@ -1280,13 +1453,6 @@ fn onboarding_text(step: OnboardingStep, hotkey_label: &str) -> String {
             "Double-tap <span class=\"keycap\">{hotkey_label}</span> for hands-free recording"
         ),
         OnboardingStep::ClickTip => "Click the pill for hands-free recording".to_string(),
-        OnboardingStep::ApiTip => {
-            "Add an API key in the menu bar for better transcription".to_string()
-        }
-        OnboardingStep::FormattingTip => {
-            "Enable formatting in Settings to clean up grammar and punctuation automatically"
-                .to_string()
-        }
         OnboardingStep::Welcome => "You're all set - enjoy!".to_string(),
     }
 }

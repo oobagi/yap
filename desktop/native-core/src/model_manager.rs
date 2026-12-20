@@ -1,336 +1,583 @@
+//! Local speech models: the Handy model catalog, downloads, and the on-disk cache.
+//!
+//! The catalog is `catalog.json` from the `@handy-computer/models` npm package.
+//! A copy is compiled in (`catalog/catalog.json`) so the picker always works
+//! offline; a newer copy of the same 0.x line is fetched at most once a day and
+//! cached next to the models.
+//!
+//! Models live in `<models dir>/<catalog id>/<file>.gguf`, one quant per model.
+
+use once_cell::sync::Lazy;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const HUGGING_FACE_MODEL_API: &str = "https://huggingface.co/api/models";
-const WHISPER_CPP_REPO: &str = "ggerganov/whisper.cpp";
-const MAX_MODEL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// The transcribe.cpp engine version linked into this build. Must match the
+/// `transcribe-cpp` crate version in Cargo.toml.
+pub const ENGINE_VERSION: &str = "0.6.0";
+/// The catalog schema this build understands.
+const CATALOG_SCHEMA: u64 = 2;
+const BUNDLED_CATALOG: &str = include_str!("../catalog/catalog.json");
+const REMOTE_CATALOG_URL: &str =
+    "https://cdn.jsdelivr.net/npm/@handy-computer/models@0/catalog.json";
+const REMOTE_CATALOG_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const CATALOG_TIMEOUT: Duration = Duration::from_secs(15);
+
+const MAX_MODEL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-const SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(350);
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WhisperModelList {
-    pub cache_dir: String,
-    pub models: Vec<WhisperModelSummary>,
-}
+// ---------------------------------------------------------------------------
+// Catalog types (only the fields Yap's core needs; the UI reads the raw JSON)
+// ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WhisperModelSummary {
+pub struct CatalogModel {
     pub id: String,
     pub name: String,
-    pub file_name: String,
-    pub source: WhisperModelSource,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size_bytes: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size_label: Option<String>,
-    pub installed: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WhisperModelSource {
-    HuggingFace,
-    Installed,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WhisperModelSearchRequest {
-    pub query: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WhisperDownloadRequest {
-    pub id: String,
-    pub url: String,
-    pub file_name: String,
+    pub repository: String,
+    pub revision: String,
     #[serde(default)]
-    pub expected_size: Option<u64>,
+    pub role: String,
+    #[serde(default)]
+    pub quant: String,
+    #[serde(default)]
+    pub min_engine: Option<String>,
+    #[serde(default)]
+    pub files: HashMap<String, CatalogFile>,
 }
 
-pub fn whisper_cache_dir() -> PathBuf {
-    if cfg!(target_os = "windows") {
-        return dirs::cache_dir()
-            .unwrap_or_else(|| dirs::data_dir().unwrap_or_else(std::env::temp_dir))
-            .join("yap")
-            .join("whisper");
+#[derive(Debug, Clone, Deserialize)]
+pub struct CatalogFile {
+    pub filename: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CatalogData {
+    schema: u64,
+    #[serde(default)]
+    models: Vec<CatalogModel>,
+}
+
+#[derive(Clone)]
+struct LoadedCatalog {
+    raw: Value,
+    models: Vec<CatalogModel>,
+    /// When the copy was downloaded (None for the bundled one); drives refresh.
+    fetched_at: Option<SystemTime>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogResponse {
+    pub catalog: Value,
+    pub engine_version: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalModelList {
+    pub models_dir: String,
+    pub installed: Vec<InstalledLocalModel>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledLocalModel {
+    pub id: String,
+    pub quant: String,
+    pub file_name: String,
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDownloadRequest {
+    pub id: String,
+    #[serde(default)]
+    pub quant: Option<String>,
+}
+
+static CATALOG: Lazy<Mutex<Option<LoadedCatalog>>> = Lazy::new(|| Mutex::new(None));
+static CANCEL_FLAGS: Lazy<Mutex<HashMap<String, Arc<AtomicBool>>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+// ---------------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------------
+
+pub fn models_dir() -> PathBuf {
+    let base = if cfg!(target_os = "windows") {
+        dirs::cache_dir().unwrap_or_else(|| dirs::data_dir().unwrap_or_else(std::env::temp_dir))
+    } else {
+        dirs::home_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join(".cache")
+    };
+    base.join("yap").join("models")
+}
+
+fn catalog_cache_path() -> PathBuf {
+    models_dir().join("catalog.json")
+}
+
+// ---------------------------------------------------------------------------
+// Catalog
+// ---------------------------------------------------------------------------
+
+/// The newest catalog on hand (cached download, else bundled). Never waits on
+/// the network: when the copy is older than a day (or `refresh` is set) a
+/// background fetch runs and `on_update` receives the newer catalog.
+pub fn catalog(
+    refresh: bool,
+    on_update: impl FnOnce(CatalogResponse) + Send + 'static,
+) -> CatalogResponse {
+    let loaded = current_catalog();
+    let stale = loaded
+        .fetched_at
+        .and_then(|at| at.elapsed().ok())
+        .is_none_or(|age| age >= REMOTE_CATALOG_MAX_AGE);
+
+    if (refresh || stale) && !REFRESHING.swap(true, Ordering::SeqCst) {
+        let _ = std::thread::Builder::new()
+            .name("yap-model-catalog".into())
+            .spawn(move || {
+                let result = run_async(fetch_remote_catalog());
+                REFRESHING.store(false, Ordering::SeqCst);
+                match result {
+                    Ok(remote) => {
+                        let _ = fs::create_dir_all(models_dir());
+                        if let Ok(text) = serde_json::to_string(&remote.raw) {
+                            let _ = fs::write(catalog_cache_path(), text);
+                        }
+                        set_catalog(remote.clone());
+                        on_update(response(remote));
+                    }
+                    Err(error) => {
+                        crate::log::info(&format!("model catalog refresh failed: {error}"))
+                    }
+                }
+            });
     }
 
-    dirs::home_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join(".cache")
-        .join("yap")
-        .join("whisper")
+    response(loaded)
 }
 
-pub fn list_whisper_models() -> Result<WhisperModelList, String> {
-    let cache_dir = whisper_cache_dir();
-    fs::create_dir_all(&cache_dir).map_err(|e| format!("failed to create Whisper cache: {e}"))?;
-
-    let models = installed_models(&cache_dir)?;
-
-    Ok(WhisperModelList {
-        cache_dir: cache_dir.display().to_string(),
-        models,
-    })
-}
-
-pub fn search_whisper_models(
-    request: WhisperModelSearchRequest,
-) -> Result<Vec<WhisperModelSummary>, String> {
-    let query = request.query.trim();
-    if query.len() < 2 {
-        return Ok(Vec::new());
+fn response(loaded: LoadedCatalog) -> CatalogResponse {
+    CatalogResponse {
+        catalog: loaded.raw,
+        engine_version: ENGINE_VERSION,
     }
+}
 
-    let results = run_async(search_hugging_face(query))?;
-    let cache_dir = whisper_cache_dir();
-    Ok(results
+static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+/// Look up a speech model this engine can load.
+pub fn find_model(id: &str) -> Option<CatalogModel> {
+    current_catalog()
+        .models
         .into_iter()
-        .map(|model| with_install_state(model, &cache_dir))
-        .collect())
+        .find(|model| model.id == id && is_loadable(model))
 }
 
-pub fn download_whisper_model(
-    request: WhisperDownloadRequest,
-    emit: impl Fn(serde_json::Value),
-) -> Result<WhisperModelSummary, String> {
-    let cache_dir = whisper_cache_dir();
-    fs::create_dir_all(&cache_dir).map_err(|e| format!("failed to create Whisper cache: {e}"))?;
-
-    let file_name = safe_model_file_name(&request.file_name)?;
-    let url = validate_download_url(&request.url, &file_name)?;
-    let final_path = cache_dir.join(&file_name);
-    let temp_path = cache_dir.join(format!(
-        ".{}.{}.download",
-        file_name,
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or(0)
-    ));
-
-    emit(json!({
-        "id": request.id,
-        "fileName": file_name,
-        "status": "started",
-        "total": request.expected_size,
-    }));
-
-    let result = run_async(download_to_temp(
-        &request.id,
-        url,
-        &file_name,
-        request.expected_size,
-        &temp_path,
-        &emit,
-    ));
-
-    if let Err(error) = result {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-
-    replace_model_file(&temp_path, &final_path)?;
-
-    let size_bytes = fs::metadata(&final_path)
-        .ok()
-        .map(|metadata| metadata.len());
-    emit(json!({
-        "id": request.id,
-        "fileName": file_name,
-        "status": "finished",
-        "transferred": size_bytes,
-        "total": size_bytes.or(request.expected_size),
-        "percent": 100,
-    }));
-
-    Ok(WhisperModelSummary {
-        id: request.id,
-        name: model_name_from_file(&file_name),
-        file_name,
-        source: WhisperModelSource::Installed,
-        url: Some(request.url),
-        size_bytes,
-        size_label: size_bytes.map(format_size),
-        installed: true,
-        path: Some(final_path.display().to_string()),
-    })
+fn is_loadable(model: &CatalogModel) -> bool {
+    model.role == "asr"
+        && model
+            .min_engine
+            .as_deref()
+            .is_none_or(|min| compare_versions(min, ENGINE_VERSION) != std::cmp::Ordering::Greater)
 }
 
-pub fn delete_whisper_model(file_name: &str) -> Result<(), String> {
-    let cache_dir = whisper_cache_dir();
-    let file_name = safe_model_file_name(file_name)?;
-    let path = cache_dir.join(file_name);
-
-    if path.exists() {
-        fs::remove_file(&path).map_err(|e| format!("failed to delete Whisper model: {e}"))?;
+fn current_catalog() -> LoadedCatalog {
+    if let Ok(guard) = CATALOG.lock() {
+        if let Some(catalog) = guard.as_ref() {
+            return catalog.clone();
+        }
     }
-    Ok(())
+    let loaded = load_cached_catalog().unwrap_or_else(bundled_catalog);
+    set_catalog(loaded.clone());
+    loaded
 }
 
-pub fn reveal_whisper_models() -> Result<(), String> {
-    let cache_dir = whisper_cache_dir();
-    fs::create_dir_all(&cache_dir).map_err(|e| format!("failed to create Whisper cache: {e}"))?;
-
-    let status = if cfg!(target_os = "macos") {
-        Command::new("open").arg(&cache_dir).status()
-    } else if cfg!(target_os = "windows") {
-        Command::new("explorer").arg(&cache_dir).status()
-    } else {
-        Command::new("xdg-open").arg(&cache_dir).status()
-    }
-    .map_err(|e| format!("failed to reveal Whisper model folder: {e}"))?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err("failed to reveal Whisper model folder".to_string())
+fn set_catalog(catalog: LoadedCatalog) {
+    if let Ok(mut guard) = CATALOG.lock() {
+        *guard = Some(catalog);
     }
 }
 
-async fn search_hugging_face(query: &str) -> Result<Vec<WhisperModelSummary>, String> {
-    let url = Url::parse_with_params(
-        HUGGING_FACE_MODEL_API,
-        &[
-            ("search", format!("whisper.cpp {query}")),
-            ("full", "true".to_string()),
-            ("blobs", "true".to_string()),
-            ("sort", "likes".to_string()),
-            ("direction", "-1".to_string()),
-            ("limit", "50".to_string()),
-        ],
-    )
-    .map_err(|e| format!("failed to build Hugging Face search URL: {e}"))?;
+fn bundled_catalog() -> LoadedCatalog {
+    parse_catalog(BUNDLED_CATALOG, None).expect("bundled model catalog must parse")
+}
 
+fn load_cached_catalog() -> Option<LoadedCatalog> {
+    let path = catalog_cache_path();
+    let text = fs::read_to_string(&path).ok()?;
+    let modified = fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+    let cached = parse_catalog(&text, modified).ok()?;
+    // Never let an older cached download shadow a newer bundled catalog.
+    let bundled = bundled_catalog();
+    if catalog_version(&cached.raw) < catalog_version(&bundled.raw) {
+        return None;
+    }
+    Some(cached)
+}
+
+async fn fetch_remote_catalog() -> Result<LoadedCatalog, String> {
     let client = reqwest::Client::builder()
-        .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
-        .timeout(SEARCH_TIMEOUT)
+        .timeout(CATALOG_TIMEOUT)
         .build()
-        .map_err(|e| format!("failed to create Hugging Face search client: {e}"))?;
-
-    // Repository search does not search filenames. Include the live whisper.cpp
-    // file listing so queries such as "large-v3-turbo" find the standard models.
-    let catalog_url = format!("{HUGGING_FACE_MODEL_API}/{WHISPER_CPP_REPO}?blobs=true");
-    let (models, catalog) = tokio::join!(
-        fetch_hugging_face_models(&client, url.as_str()),
-        fetch_hugging_face_models(&client, &catalog_url),
-    );
-    let models = models?;
-    let catalog = catalog?;
-
-    let models = models
-        .as_array()
-        .ok_or_else(|| "Hugging Face search returned an unexpected response".to_string())?;
-    let mut candidates = whisper_models_from_repo(&catalog, query);
-    for model in models {
-        candidates.extend(whisper_models_from_repo(model, query));
-    }
-
-    candidates.sort_by(|a, b| a.file_name.cmp(&b.file_name));
-    candidates.dedup_by(|a, b| a.file_name == b.file_name);
-    Ok(candidates.into_iter().take(25).collect())
-}
-
-async fn fetch_hugging_face_models(
-    client: &reqwest::Client,
-    url: &str,
-) -> Result<serde_json::Value, String> {
-    client
-        .get(url)
+        .map_err(|e| format!("failed to create catalog client: {e}"))?;
+    let text = client
+        .get(REMOTE_CATALOG_URL)
         .header("User-Agent", "Yap model manager")
         .send()
         .await
-        .map_err(|e| format!("Hugging Face search failed: {e}"))?
+        .map_err(|e| format!("catalog download failed: {e}"))?
         .error_for_status()
-        .map_err(|e| format!("Hugging Face search failed: {e}"))?
-        .json()
+        .map_err(|e| format!("catalog download failed: {e}"))?
+        .text()
         .await
-        .map_err(|e| format!("failed to parse Hugging Face search response: {e}"))
+        .map_err(|e| format!("failed to read catalog: {e}"))?;
+    parse_catalog(&text, Some(SystemTime::now()))
 }
 
-fn whisper_models_from_repo(model: &serde_json::Value, query: &str) -> Vec<WhisperModelSummary> {
-    let mut candidates = Vec::new();
-    let Some(repo_id) = model
-        .get("id")
-        .or_else(|| model.get("modelId"))
-        .and_then(|value| value.as_str())
-    else {
-        return candidates;
-    };
-    let Some(siblings) = model.get("siblings").and_then(|value| value.as_array()) else {
-        return candidates;
-    };
+fn parse_catalog(text: &str, fetched_at: Option<SystemTime>) -> Result<LoadedCatalog, String> {
+    let raw: Value =
+        serde_json::from_str(text).map_err(|e| format!("model catalog is not JSON: {e}"))?;
+    let data = CatalogData::deserialize(&raw)
+        .map_err(|e| format!("model catalog has an unexpected shape: {e}"))?;
+    if data.schema != CATALOG_SCHEMA {
+        return Err(format!(
+            "model catalog schema {} is not supported (expected {CATALOG_SCHEMA})",
+            data.schema
+        ));
+    }
+    if data.models.is_empty() {
+        return Err("model catalog lists no models".to_string());
+    }
+    Ok(LoadedCatalog {
+        raw,
+        models: data.models,
+        fetched_at,
+    })
+}
 
-    for sibling in siblings {
-        let Some(remote_file_name) = sibling.get("rfilename").and_then(|value| value.as_str())
+/// Orders catalogs by the transcribe.cpp release they were built from.
+fn catalog_version(raw: &Value) -> Vec<u64> {
+    raw.get("transcribeCpp")
+        .and_then(Value::as_str)
+        .map(version_parts)
+        .unwrap_or_default()
+}
+
+fn version_parts(version: &str) -> Vec<u64> {
+    version
+        .split(['.', '-'])
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut a, mut b) = (version_parts(a), version_parts(b));
+    let len = a.len().max(b.len());
+    a.resize(len, 0);
+    b.resize(len, 0);
+    a.cmp(&b)
+}
+
+// ---------------------------------------------------------------------------
+// Installed models
+// ---------------------------------------------------------------------------
+
+pub fn list_local_models() -> Result<LocalModelList, String> {
+    let dir = models_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create models folder: {e}"))?;
+    let catalog = current_catalog();
+    let mut installed = Vec::new();
+
+    let entries = fs::read_dir(&dir).map_err(|e| format!("failed to read models folder: {e}"))?;
+    for entry in entries.flatten() {
+        let model_dir = entry.path();
+        if !model_dir.is_dir() {
+            continue;
+        }
+        let Some(id) = model_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
         else {
             continue;
         };
-        if !is_compatible_whisper_ggml_bin(remote_file_name) {
+        let Some(path) = model_file_in(&model_dir) else {
             continue;
-        }
-        let id = model_id_from_remote_file(remote_file_name);
-        let file_name = format!("{id}.bin");
-        let name = model_name_from_file(remote_file_name);
-        if ![repo_id, remote_file_name, &name]
+        };
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let quant = catalog
+            .models
             .iter()
-            .any(|value| value.to_lowercase().contains(&query.to_lowercase()))
-        {
-            continue;
-        }
-        let size_bytes = sibling.get("size").and_then(|value| value.as_u64());
-        candidates.push(WhisperModelSummary {
+            .find(|model| model.id == id)
+            .and_then(|model| {
+                model
+                    .files
+                    .iter()
+                    .find(|(_, file)| local_file_name(&file.filename) == file_name)
+                    .map(|(quant, _)| quant.clone())
+            })
+            .unwrap_or_else(|| "custom".to_string());
+        installed.push(InstalledLocalModel {
             id,
-            name,
+            quant,
+            size_bytes: fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
             file_name,
-            source: WhisperModelSource::HuggingFace,
-            url: Some(resolve_url(repo_id, remote_file_name)),
-            size_bytes,
-            size_label: size_bytes.map(format_size),
-            installed: false,
-            path: None,
+            path: path.display().to_string(),
         });
     }
-    candidates
+    installed.sort_by(|a, b| a.id.cmp(&b.id));
+
+    Ok(LocalModelList {
+        models_dir: dir.display().to_string(),
+        installed,
+    })
 }
 
-async fn download_to_temp(
-    id: &str,
-    url: Url,
+/// The downloaded file for a catalog model id, if any.
+pub fn installed_path(id: &str) -> Option<PathBuf> {
+    let id = safe_id(id).ok()?;
+    model_file_in(&models_dir().join(id))
+}
+
+/// The first model file in `dir`, by name.
+pub(crate) fn model_file_in(dir: &Path) -> Option<PathBuf> {
+    let mut files = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && is_model_file(path))
+        .collect::<Vec<_>>();
+    files.sort();
+    files.into_iter().next()
+}
+
+pub fn is_model_file(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    !name.starts_with('.') && (name.ends_with(".gguf") || name.ends_with(".bin"))
+}
+
+pub fn delete_local_model(id: &str) -> Result<(), String> {
+    let id = safe_id(id)?;
+    let dir = models_dir().join(id);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| format!("failed to delete model: {e}"))?;
+    }
+    crate::local_engine::forget(&dir);
+    Ok(())
+}
+
+pub fn reveal_models_dir() -> Result<(), String> {
+    let dir = models_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create models folder: {e}"))?;
+    let status = if cfg!(target_os = "macos") {
+        Command::new("open").arg(&dir).status()
+    } else if cfg!(target_os = "windows") {
+        Command::new("explorer").arg(&dir).status()
+    } else {
+        Command::new("xdg-open").arg(&dir).status()
+    }
+    .map_err(|e| format!("failed to reveal models folder: {e}"))?;
+    // explorer.exe exits with 1 even when it opened the folder.
+    if status.success() || cfg!(target_os = "windows") {
+        Ok(())
+    } else {
+        Err("failed to reveal models folder".to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Downloads
+// ---------------------------------------------------------------------------
+
+pub fn cancel_download(id: &str) {
+    if let Ok(flags) = CANCEL_FLAGS.lock() {
+        if let Some(flag) = flags.get(id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+pub fn download_local_model(
+    request: LocalDownloadRequest,
+    emit: impl Fn(Value),
+) -> Result<InstalledLocalModel, String> {
+    let id = safe_id(&request.id)?.to_string();
+    let model = find_model(&id).ok_or_else(|| format!("{id} is not in the model catalog"))?;
+    let quant = request
+        .quant
+        .filter(|quant| !quant.trim().is_empty())
+        .unwrap_or_else(|| model.quant.clone());
+    let file = model
+        .files
+        .get(&quant)
+        .cloned()
+        .ok_or_else(|| format!("{} has no {quant} file", model.name))?;
+    let file_name = local_file_name(&file.filename);
+    if !is_model_file(Path::new(&file_name)) {
+        return Err(format!("{file_name} is not a model file"));
+    }
+    if file.size > MAX_MODEL_BYTES {
+        return Err(format!("{} is larger than Yap allows", model.name));
+    }
+    let url = download_url(&model, &file.filename)?;
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut flags = CANCEL_FLAGS
+            .lock()
+            .map_err(|_| "download state is unavailable".to_string())?;
+        if flags.contains_key(&id) {
+            return Err(format!("{} is already downloading", model.name));
+        }
+        flags.insert(id.clone(), Arc::clone(&cancel));
+    }
+    let result = download_inner(&model, &quant, &file, &file_name, url, &cancel, &emit);
+    if let Ok(mut flags) = CANCEL_FLAGS.lock() {
+        flags.remove(&id);
+    }
+
+    match result {
+        Ok(installed) => {
+            let size = installed.size_bytes;
+            emit(progress_event(
+                &id, &quant, &file_name, "finished", size, size,
+            ));
+            Ok(installed)
+        }
+        Err(_) if cancel.load(Ordering::SeqCst) => {
+            emit(json!({ "id": id, "quant": quant, "fileName": file_name, "status": "cancelled" }));
+            Ok(InstalledLocalModel {
+                id,
+                quant,
+                file_name,
+                path: String::new(),
+                size_bytes: 0,
+            })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn download_inner(
+    model: &CatalogModel,
+    quant: &str,
+    file: &CatalogFile,
     file_name: &str,
-    expected_size: Option<u64>,
-    temp_path: &Path,
-    emit: &impl Fn(serde_json::Value),
-) -> Result<(), String> {
-    if expected_size.is_some_and(|size| size > MAX_MODEL_BYTES) {
+    url: Url,
+    cancel: &AtomicBool,
+    emit: &impl Fn(Value),
+) -> Result<InstalledLocalModel, String> {
+    let model_dir = models_dir().join(&model.id);
+    fs::create_dir_all(&model_dir).map_err(|e| format!("failed to create model folder: {e}"))?;
+    let final_path = model_dir.join(file_name);
+    let temp_path = model_dir.join(format!(
+        ".{file_name}.{}.download",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
+
+    let status = |status: &str, transferred: u64| {
+        emit(progress_event(
+            &model.id,
+            quant,
+            file_name,
+            status,
+            transferred,
+            file.size,
+        ));
+    };
+    status("started", 0);
+    let progress = |transferred: u64| status("progress", transferred);
+    let result = run_async(download_to_temp(
+        url, file.size, &temp_path, cancel, &progress,
+    ));
+    let digest = match result {
+        Ok(digest) => digest,
+        Err(error) => {
+            let _ = fs::remove_file(&temp_path);
+            remove_dir_if_empty(&model_dir);
+            return Err(error);
+        }
+    };
+
+    status("verifying", file.size);
+    if !digest.eq_ignore_ascii_case(&file.sha256) {
+        let _ = fs::remove_file(&temp_path);
+        remove_dir_if_empty(&model_dir);
         return Err(format!(
-            "model is too large for Yap's managed cache limit of {}",
-            format_size(MAX_MODEL_BYTES)
+            "{} failed its checksum. The download was removed; try again.",
+            model.name
         ));
     }
 
+    // One quant per model: drop any other file before moving the new one in.
+    crate::local_engine::forget(&model_dir);
+    if let Ok(entries) = fs::read_dir(&model_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path != temp_path && path.is_file() && is_model_file(&path) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    fs::rename(&temp_path, &final_path).map_err(|e| {
+        let _ = fs::remove_file(&temp_path);
+        format!("failed to move model into place: {e}")
+    })?;
+
+    Ok(InstalledLocalModel {
+        id: model.id.clone(),
+        quant: quant.to_string(),
+        file_name: file_name.to_string(),
+        path: final_path.display().to_string(),
+        size_bytes: file.size,
+    })
+}
+
+/// Streams the file to `temp_path`, hashing as it goes. Returns the hex SHA-256.
+async fn download_to_temp(
+    url: Url,
+    expected_size: u64,
+    temp_path: &Path,
+    cancel: &AtomicBool,
+    progress: &impl Fn(u64),
+) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
         .timeout(DOWNLOAD_TIMEOUT)
         .build()
         .map_err(|e| format!("failed to create download client: {e}"))?;
-
     let mut response = client
         .get(url)
         .header("User-Agent", "Yap model manager")
@@ -340,257 +587,126 @@ async fn download_to_temp(
         .error_for_status()
         .map_err(|e| format!("model download failed: {e}"))?;
 
-    let total = response
-        .content_length()
-        .or(expected_size)
-        .ok_or_else(|| "model download did not report a file size".to_string())?;
-    if total > MAX_MODEL_BYTES {
-        return Err(format!(
-            "model is too large for Yap's managed cache limit of {}",
-            format_size(MAX_MODEL_BYTES)
-        ));
-    }
-
     let mut file =
         File::create(temp_path).map_err(|e| format!("failed to create temp model file: {e}"))?;
+    let mut hasher = Sha256::new();
     let mut transferred = 0_u64;
-    let mut last_progress = Instant::now() - PROGRESS_INTERVAL;
+    let mut last_progress = Instant::now();
 
     while let Some(chunk) = response
         .chunk()
         .await
         .map_err(|e| format!("failed to read model download: {e}"))?
     {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("download cancelled".to_string());
+        }
         file.write_all(&chunk)
             .map_err(|e| format!("failed to write model download: {e}"))?;
+        hasher.update(&chunk);
         transferred += chunk.len() as u64;
-        if transferred > MAX_MODEL_BYTES {
-            return Err(format!(
-                "model exceeded Yap's managed cache limit of {}",
-                format_size(MAX_MODEL_BYTES)
-            ));
+        if transferred > expected_size || transferred > MAX_MODEL_BYTES {
+            return Err("model download is larger than the catalog says".to_string());
         }
         if last_progress.elapsed() >= PROGRESS_INTERVAL {
-            emit_download_progress(emit, id, file_name, transferred, total);
+            progress(transferred);
             last_progress = Instant::now();
         }
     }
-
     file.sync_all()
         .map_err(|e| format!("failed to flush model download: {e}"))?;
-
-    if transferred != total {
+    if transferred != expected_size {
         return Err(format!(
-            "model download was incomplete: expected {} but received {}",
-            format_size(total),
-            format_size(transferred)
+            "model download was incomplete: expected {expected_size} bytes, received {transferred}"
         ));
     }
-    emit_download_progress(emit, id, file_name, transferred, total);
+    progress(transferred);
 
-    Ok(())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
-fn installed_models(cache_dir: &Path) -> Result<Vec<WhisperModelSummary>, String> {
-    if !cache_dir.exists() {
-        return Ok(Vec::new());
+fn download_url(model: &CatalogModel, filename: &str) -> Result<Url, String> {
+    let valid_segment =
+        |s: &str| !s.is_empty() && s != "." && s != ".." && !s.contains(['\\', '?', '#', ' ']);
+    if model.repository.split('/').count() != 2 || !model.repository.split('/').all(valid_segment) {
+        return Err(format!("{} has an invalid repository", model.name));
     }
-
-    let mut models = Vec::new();
-    for entry in
-        fs::read_dir(cache_dir).map_err(|e| format!("failed to inspect Whisper cache: {e}"))?
-    {
-        let entry = entry.map_err(|e| format!("failed to inspect Whisper model: {e}"))?;
-        let path = entry.path();
-        if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("bin") {
-            continue;
-        }
-
-        let file_name = entry.file_name().to_string_lossy().to_string();
-        let id = file_name.trim_end_matches(".bin").to_string();
-        let size_bytes = entry.metadata().ok().map(|metadata| metadata.len());
-        models.push(WhisperModelSummary {
-            id,
-            name: model_name_from_file(&file_name),
-            file_name,
-            source: WhisperModelSource::Installed,
-            url: None,
-            size_bytes,
-            size_label: size_bytes.map(format_size),
-            installed: true,
-            path: Some(path.display().to_string()),
-        });
+    if !model.revision.chars().all(|c| c.is_ascii_alphanumeric()) || model.revision.is_empty() {
+        return Err(format!("{} has an invalid revision", model.name));
     }
-
-    models.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(models)
-}
-
-fn with_install_state(mut model: WhisperModelSummary, cache_dir: &Path) -> WhisperModelSummary {
-    let path = cache_dir.join(&model.file_name);
-    if path.is_file() {
-        model.installed = true;
-        model.path = Some(path.display().to_string());
-        if let Ok(metadata) = path.metadata() {
-            model.size_bytes = Some(metadata.len());
-            model.size_label = Some(format_size(metadata.len()));
-        }
+    if !filename.split('/').all(valid_segment) {
+        return Err(format!("{} has an invalid file name", model.name));
     }
-    model
-}
-
-fn safe_model_file_name(file_name: &str) -> Result<String, String> {
-    let file_name = file_name.trim();
-    if file_name.is_empty()
-        || file_name.contains('/')
-        || file_name.contains('\\')
-        || file_name == "."
-        || file_name == ".."
-        || !file_name.ends_with(".bin")
-    {
-        return Err("invalid Whisper model file name".to_string());
+    let url = format!(
+        "https://huggingface.co/{}/resolve/{}/{}",
+        model.repository, model.revision, filename
+    );
+    let url = Url::parse(&url).map_err(|e| format!("invalid model URL: {e}"))?;
+    if url.host_str() != Some("huggingface.co") {
+        return Err("model downloads must come from huggingface.co".to_string());
     }
-    Ok(file_name.to_string())
-}
-
-fn validate_download_url(raw_url: &str, file_name: &str) -> Result<Url, String> {
-    let url = Url::parse(raw_url).map_err(|e| format!("invalid model download URL: {e}"))?;
-    if url.scheme() != "https" || url.host_str() != Some("huggingface.co") {
-        return Err("model downloads must use a Hugging Face HTTPS URL".to_string());
-    }
-
-    let segments = url
-        .path_segments()
-        .ok_or_else(|| "model download URL has no path".to_string())?
-        .collect::<Vec<_>>();
-    if segments.iter().any(|segment| {
-        segment.is_empty() || *segment == "." || *segment == ".." || segment.contains('\\')
-    }) {
-        return Err("model download URL contains an invalid path".to_string());
-    }
-
-    let Some(resolve_index) = segments.iter().position(|segment| *segment == "resolve") else {
-        return Err("model download URL must be a Hugging Face resolve URL".to_string());
-    };
-    if resolve_index < 2 || segments.get(resolve_index + 1) != Some(&"main") {
-        return Err("model download URL must resolve from the main branch".to_string());
-    }
-
-    let remote_file_name = segments
-        .get(resolve_index + 2..)
-        .filter(|segments| !segments.is_empty())
-        .map(|segments| segments.join("/"))
-        .ok_or_else(|| "model download URL is missing a model file".to_string())?;
-    if !is_compatible_whisper_ggml_bin(&remote_file_name) {
-        return Err(
-            "model download URL does not point to a compatible Whisper GGML .bin file".to_string(),
-        );
-    }
-
-    let expected_file_name = format!("{}.bin", model_id_from_remote_file(&remote_file_name));
-    if expected_file_name != file_name {
-        return Err("model download URL does not match the requested model file".to_string());
-    }
-
     Ok(url)
 }
 
-fn replace_model_file(temp_path: &Path, final_path: &Path) -> Result<(), String> {
-    if !final_path.exists() {
-        return fs::rename(temp_path, final_path)
-            .map_err(|e| format!("failed to move model into cache: {e}"));
-    }
-
-    let backup_path = final_path.with_extension("bin.previous");
-    let _ = fs::remove_file(&backup_path);
-    fs::rename(final_path, &backup_path)
-        .map_err(|e| format!("failed to prepare existing model replacement: {e}"))?;
-
-    if let Err(error) = fs::rename(temp_path, final_path) {
-        let _ = fs::rename(&backup_path, final_path);
-        return Err(format!("failed to move model into cache: {error}"));
-    }
-
-    let _ = fs::remove_file(&backup_path);
-    Ok(())
+/// The catalog file name without any repository sub-folder.
+fn local_file_name(filename: &str) -> String {
+    filename.rsplit('/').next().unwrap_or(filename).to_string()
 }
 
-fn emit_download_progress(
-    emit: &impl Fn(serde_json::Value),
+fn safe_id(id: &str) -> Result<&str, String> {
+    let id = id.trim();
+    let valid = !id.is_empty()
+        && id != "."
+        && id != ".."
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if valid {
+        Ok(id)
+    } else {
+        Err(format!("invalid model id: {id}"))
+    }
+}
+
+fn remove_dir_if_empty(dir: &Path) {
+    let empty = fs::read_dir(dir)
+        .map(|mut entries| entries.next().is_none())
+        .unwrap_or(false);
+    if empty {
+        let _ = fs::remove_dir(dir);
+    }
+}
+
+/// A `models:local-download` progress payload.
+fn progress_event(
     id: &str,
+    quant: &str,
     file_name: &str,
+    status: &str,
     transferred: u64,
     total: u64,
-) {
-    emit(json!({
+) -> Value {
+    json!({
         "id": id,
+        "quant": quant,
         "fileName": file_name,
-        "status": "progress",
+        "status": status,
         "transferred": transferred,
         "total": total,
-        "percent": ((transferred as f64 / total as f64) * 100.0).clamp(0.0, 100.0),
-    }));
+        "percent": percent(transferred, total),
+    })
 }
 
-fn is_compatible_whisper_ggml_bin(file_name: &str) -> bool {
-    let lower = file_name.to_lowercase();
-    let base_name = Path::new(&lower)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(&lower);
-    lower.ends_with(".bin")
-        && !lower.contains("encoder")
-        && [
-            "ggml-tiny",
-            "ggml-base",
-            "ggml-small",
-            "ggml-medium",
-            "ggml-large",
-            "ggml-distil",
-        ]
-        .iter()
-        .any(|prefix| base_name.starts_with(prefix))
-}
-
-fn model_id_from_remote_file(file_name: &str) -> String {
-    let name = Path::new(file_name)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(file_name)
-        .trim_end_matches(".bin");
-    name.strip_prefix("ggml-").unwrap_or(name).to_string()
-}
-
-fn model_name_from_file(file_name: &str) -> String {
-    model_id_from_remote_file(file_name)
-        .replace('.', " ")
-        .replace('-', " ")
-        .split_whitespace()
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn resolve_url(repo: &str, file_name: &str) -> String {
-    format!(
-        "https://huggingface.co/{repo}/resolve/main/{}",
-        file_name.replace(' ', "%20")
-    )
-}
-
-fn format_size(bytes: u64) -> String {
-    let mb = bytes as f64 / 1024.0 / 1024.0;
-    if mb < 1024.0 {
-        format!("{mb:.0} MB")
-    } else {
-        format!("{:.1} GB", mb / 1024.0)
+fn percent(transferred: u64, total: u64) -> f64 {
+    if total == 0 {
+        return 0.0;
     }
+    ((transferred as f64 / total as f64) * 100.0).clamp(0.0, 100.0)
 }
 
 fn run_async<T>(future: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
@@ -606,89 +722,76 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whisper_cache_uses_yap_whisper_folder() {
-        let cache_dir = whisper_cache_dir();
-        assert!(cache_dir.ends_with(Path::new("yap").join("whisper")));
-    }
-
-    #[test]
-    fn local_list_contains_only_installed_model_files() {
-        let cache = std::env::temp_dir().join(format!("yap-whisper-test-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&cache).unwrap();
-        assert!(installed_models(&cache).unwrap().is_empty());
-        fs::write(cache.join("example.bin"), b"model").unwrap();
-        fs::write(cache.join(".unfinished.download"), b"partial").unwrap();
-        let models = installed_models(&cache).unwrap();
-        fs::remove_dir_all(&cache).unwrap();
-
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, "example");
-        assert!(models[0].installed);
-        assert_eq!(models[0].size_bytes, Some(5));
-    }
-
-    #[test]
-    fn search_matches_actual_files_without_inventing_results() {
-        let repo = json!({
-            "id": "ggerganov/whisper.cpp",
-            "siblings": [
-                {"rfilename": "ggml-large-v3-turbo-q5_0.bin"},
-                {"rfilename": "ggml-base.en.bin"},
-                {"rfilename": "README.md"}
-            ]
-        });
-        let models = whisper_models_from_repo(&repo, "large-v3-turbo");
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, "large-v3-turbo-q5_0");
-        assert_eq!(models[0].url.as_deref(), Some("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"));
-        assert!(whisper_models_from_repo(&repo, "not-a-real-model").is_empty());
-    }
-
-    #[test]
-    fn safe_delete_input_rejects_paths_outside_cache() {
-        assert!(safe_model_file_name("../base.en.bin").is_err());
-        assert!(safe_model_file_name("/tmp/base.en.bin").is_err());
-        assert!(safe_model_file_name("base.en.txt").is_err());
-        assert_eq!(safe_model_file_name("base.en.bin").unwrap(), "base.en.bin");
-    }
-
-    #[test]
-    fn download_url_must_match_safe_hugging_face_model_file() {
-        assert!(validate_download_url(
-            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
-            "base.en.bin"
-        )
-        .is_ok());
-        assert!(
-            validate_download_url("https://example.com/ggml-base.en.bin", "base.en.bin").is_err()
-        );
-        assert!(validate_download_url(
-            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin",
-            "base.en.bin"
-        )
-        .is_err());
-        assert!(validate_download_url(
-            "https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.en.bin",
-            "base.en.bin"
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn download_url_allows_nested_hugging_face_model_paths() {
-        assert!(validate_download_url(
-            "https://huggingface.co/mychen76/whisper_cpp_models/resolve/main/ggml/ggml-base.en-q5_0.bin",
-            "base.en-q5_0.bin"
-        )
-        .is_ok());
-    }
-
-    #[test]
-    fn remote_file_names_normalize_to_local_ids() {
-        assert_eq!(model_id_from_remote_file("ggml-base.en.bin"), "base.en");
+    fn bundled_catalog_parses_and_targets_this_engine() {
+        let catalog = bundled_catalog();
         assert_eq!(
-            model_id_from_remote_file("nested/ggml-large-v3-turbo-q5_0.bin"),
-            "large-v3-turbo-q5_0"
+            catalog.raw.get("transcribeCpp").and_then(Value::as_str),
+            Some(ENGINE_VERSION),
+            "bundled catalog must be built for the linked transcribe.cpp"
+        );
+        let ids = catalog
+            .models
+            .iter()
+            .filter(|m| is_loadable(m))
+            .map(|m| m.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        assert!(ids.contains("parakeet-unified-en-0.6b"));
+        assert!(
+            !ids.contains("silero-vad-v6.2"),
+            "non-speech models are hidden"
+        );
+    }
+
+    #[test]
+    fn every_curated_model_has_a_safe_download_for_its_default_quant() {
+        for model in bundled_catalog().models.iter().filter(|m| is_loadable(m)) {
+            let file = model
+                .files
+                .get(&model.quant)
+                .unwrap_or_else(|| panic!("{} lacks its default quant", model.id));
+            let url = download_url(model, &file.filename).expect("valid download URL");
+            assert!(url.as_str().contains(&model.revision));
+            assert_eq!(file.sha256.len(), 64);
+            assert!(
+                safe_id(&model.id).is_ok(),
+                "{} must be a safe folder name",
+                model.id
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unsafe_ids_and_urls() {
+        assert!(safe_id("../etc").is_err());
+        assert!(safe_id("a/b").is_err());
+        assert!(safe_id("").is_err());
+        let mut model = bundled_catalog().models[0].clone();
+        model.repository = "evil.com/x/y".into();
+        assert!(download_url(&model, "a.gguf").is_err());
+        model.repository = "org/repo".into();
+        assert!(download_url(&model, "../a.gguf").is_err());
+    }
+
+    #[test]
+    fn version_comparison_handles_minor_and_patch() {
+        use std::cmp::Ordering::*;
+        assert_eq!(compare_versions("0.2.4", "0.6.0"), Less);
+        assert_eq!(compare_versions("0.6.0", "0.6"), Equal);
+        assert_eq!(compare_versions("0.10.0", "0.6.0"), Greater);
+    }
+
+    #[test]
+    fn rejects_other_schemas() {
+        let text =
+            r#"{"schema": 3, "models": [{"id":"x","name":"x","repository":"a/b","revision":"c"}]}"#;
+        assert!(parse_catalog(text, None).is_err());
+    }
+
+    #[test]
+    fn local_file_name_strips_folders() {
+        assert_eq!(
+            local_file_name("sub/dir/model-Q8_0.gguf"),
+            "model-Q8_0.gguf"
         );
     }
 }

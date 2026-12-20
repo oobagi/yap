@@ -9,6 +9,7 @@ let panel = OverlayPanel()
 
 // Wire click callbacks → stdout IPC events
 panel.overlayState.onClickToRecord = { sendEvent("pill_click") }
+panel.overlayState.onOpenSettings = { sendEvent("open_settings") }
 panel.overlayState.onPermissionAction = { sendEvent("permission_action") }
 panel.overlayState.onPauseResume = { sendEvent("pause") }
 panel.overlayState.onStop = { sendEvent("stop") }
@@ -74,8 +75,28 @@ DispatchQueue.global(qos: .userInteractive).async {
                     gradientEnabled: msg.gradientEnabled,
                     alwaysVisible: msg.alwaysVisible,
                     appearanceMode: msg.appearanceMode,
-                    hotkeyLabel: msg.hotkeyLabel
+                    hotkeyLabel: msg.hotkeyLabel,
+                    holdForDrag: msg.holdForDrag
                 )
+
+            case "transcript":
+                panel.applyTranscript(
+                    committed: msg.committed ?? "",
+                    tentative: msg.tentative ?? ""
+                )
+
+            case "held":
+                if let text = msg.text {
+                    panel.applyHeld(text)
+                }
+
+            case "heldPop":
+                panel.applyHeldPop()
+
+            #if DEBUG
+            case "heldExpand":
+                panel.applyHeldExpand(index: msg.index, offset: msg.offset ?? 0)
+            #endif
 
             default:
                 break

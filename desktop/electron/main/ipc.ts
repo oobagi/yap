@@ -1,6 +1,7 @@
 import { app, dialog, ipcMain, shell, type WebContents } from "electron";
 import { loadConfig } from "./config";
 import { cancelHotkeyCapture, startHotkeyCapture } from "./hotkeyCapture";
+import type { PermissionSupervisor } from "./permissions";
 import type { YapCoreSidecar } from "./sidecar";
 import { refreshHistoryMenu } from "./tray";
 import {
@@ -18,7 +19,10 @@ import {
 
 type InvokeArgs = Record<string, unknown>;
 
-export function installIpcHandlers(sidecar: YapCoreSidecar): void {
+let permissionSupervisor: PermissionSupervisor | null = null;
+
+export function installIpcHandlers(sidecar: YapCoreSidecar, permissions: PermissionSupervisor): void {
+  permissionSupervisor = permissions;
   configureUpdater();
 
   ipcMain.handle("yap:app-info", () => ({
@@ -100,6 +104,13 @@ async function dispatchElectronLocal(
       return checkForElectronUpdate();
     case "updater.download_and_install":
       return downloadAndInstallElectronUpdate(sender);
+    case "permissions.status":
+      return permissionSupervisor?.status() ?? null;
+    case "permissions.request_microphone":
+      return permissionSupervisor?.requestMicrophone() ?? null;
+    case "permissions.request_accessibility":
+      permissionSupervisor?.ensureAccessibility("user-action");
+      return permissionSupervisor?.status() ?? null;
     default:
       throw new Error(`Electron backend command is not implemented: ${command}`);
   }
@@ -122,7 +133,8 @@ function isElectronLocalCommand(command: string): boolean {
     command === "autostart.enable" ||
     command === "autostart.disable" ||
     command === "updater.check" ||
-    command === "updater.download_and_install"
+    command === "updater.download_and_install" ||
+    command.startsWith("permissions.")
   );
 }
 

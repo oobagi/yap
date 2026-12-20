@@ -62,6 +62,11 @@ pub struct AppConfig {
     #[serde(default)]
     pub press_enter_after_paste: bool,
 
+    /// macOS: instead of pasting, keep each transcription as a card above the
+    /// pill that can be dragged into any text field or discarded.
+    #[serde(default)]
+    pub hold_for_drag: bool,
+
     /// Transcription provider
     #[serde(default)]
     pub tx_provider: TranscriptionProvider,
@@ -97,6 +102,11 @@ pub struct AppConfig {
     /// Whether the user has completed onboarding
     #[serde(default)]
     pub onboarding_complete: bool,
+
+    /// Whether first-run setup is done. Configs written before setup
+    /// existed lack the key and count as done.
+    #[serde(default = "default_true")]
+    pub setup_complete: bool,
 
     /// Deepgram: enable smart formatting
     #[serde(default = "default_true")]
@@ -193,6 +203,7 @@ impl Default for AppConfig {
             hotkey: default_hotkey(),
             audio_device: String::new(),
             press_enter_after_paste: false,
+            hold_for_drag: false,
             tx_provider: TranscriptionProvider::default(),
             tx_api_key: String::new(),
             tx_model: String::new(),
@@ -202,6 +213,7 @@ impl Default for AppConfig {
             fmt_style: FormattingStyle::default(),
             fmt_custom_prompt: String::new(),
             onboarding_complete: false,
+            setup_complete: false,
             dg_smart_format: true,
             dg_keywords: String::new(),
             dg_language: String::new(),

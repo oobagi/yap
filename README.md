@@ -45,10 +45,10 @@ https://github.com/oobagi/yap/releases/latest
 
 ## Set Up Transcription
 
-Open the tray/menu bar icon, choose **Settings**, then pick a transcription provider. Windows supports Local Whisper or an API provider.
+Open the tray/menu bar icon, choose **Settings**, then pick a transcription provider. Windows supports a local model or an API provider.
 
 - On-device transcription (macOS 26+ only, no API key)
-- **Local Whisper**: search Hugging Face to download and select a compatible GGML model, or enter an existing model path. A model selection is required; Yap does not choose a default. No API key is needed.
+- **Local model**: pick a speech model from the [Handy model catalog](https://github.com/handy-computer/models) (Parakeet, Qwen3-ASR, Whisper, and more), download it once, and dictate offline. Yap recommends models for your language; streaming models show your words live in the pill while you talk. You can also point Yap at a model file you already have. No API key is needed.
 - [Gemini](https://ai.google.dev/gemini-api/docs/api-key)
 - [OpenAI](https://platform.openai.com/api-keys)
 - [Deepgram](https://developers.deepgram.com/docs/create-additional-api-keys)

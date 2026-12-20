@@ -76,8 +76,9 @@ fn simulate_paste() -> Result<(), String> {
     Ok(())
 }
 
+/// Press Return in the focused app.
 #[cfg(target_os = "macos")]
-fn simulate_enter() -> Result<(), String> {
+pub(crate) fn simulate_enter() -> Result<(), String> {
     use core_graphics::event::{CGEvent, CGEventTapLocation, CGKeyCode};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
@@ -118,8 +119,9 @@ fn simulate_paste() -> Result<(), String> {
     Ok(())
 }
 
+/// Press Enter in the focused app.
 #[cfg(target_os = "windows")]
-fn simulate_enter() -> Result<(), String> {
+pub(crate) fn simulate_enter() -> Result<(), String> {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
     let mut enigo = Enigo::new(&Settings::default()).map_err(|e| e.to_string())?;

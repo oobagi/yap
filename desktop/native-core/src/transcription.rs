@@ -13,8 +13,9 @@ use crate::model_output::{parse_gemini_response, text_schema};
 pub enum TranscriptionProvider {
     /// On-device SpeechAnalyzer recognition. Currently available on macOS 26+.
     None,
-    #[serde(rename = "localwhisper", alias = "local-whisper")]
-    LocalWhisper,
+    /// On-device transcribe.cpp models from the Handy catalog.
+    #[serde(rename = "local", alias = "localwhisper", alias = "local-whisper")]
+    Local,
     Gemini,
     #[serde(rename = "openai")]
     OpenAI,
@@ -26,7 +27,7 @@ pub enum TranscriptionProvider {
 impl Default for TranscriptionProvider {
     fn default() -> Self {
         if cfg!(target_os = "windows") {
-            Self::LocalWhisper
+            Self::Local
         } else {
             Self::None
         }
@@ -38,7 +39,7 @@ impl TranscriptionProvider {
     pub fn default_model(&self) -> &'static str {
         match self {
             Self::None => "",
-            Self::LocalWhisper => "",
+            Self::Local => "",
             Self::Gemini => "gemini-2.5-flash",
             Self::OpenAI => "gpt-4o-transcribe",
             Self::Deepgram => "nova-3",
@@ -94,7 +95,7 @@ pub async fn transcribe(
 ) -> Result<String, String> {
     match provider {
         TranscriptionProvider::None => transcribe_on_device(audio_path).await,
-        TranscriptionProvider::LocalWhisper => transcribe_local_whisper(audio_path, options).await,
+        TranscriptionProvider::Local => transcribe_local(audio_path, options).await,
         TranscriptionProvider::Gemini => transcribe_gemini(audio_path, options, None, None).await,
         TranscriptionProvider::OpenAI => transcribe_openai(audio_path, options).await,
         TranscriptionProvider::Deepgram => transcribe_deepgram(audio_path, options).await,
@@ -145,19 +146,19 @@ async fn transcribe_on_device(audio_path: &Path) -> Result<String, String> {
         .map_err(|e| format!("speech task panicked: {e}"))?
 }
 
-async fn transcribe_local_whisper(
+async fn transcribe_local(
     audio_path: &Path,
     options: &TranscriptionOptions,
 ) -> Result<String, String> {
     let audio_path = audio_path.to_path_buf();
-    let model = resolve_model(&options.model, TranscriptionProvider::LocalWhisper);
+    let model = options.model.clone();
     let language = options.oai_language.clone();
 
     tokio::task::spawn_blocking(move || {
-        crate::local_whisper::transcribe(&audio_path, &model, Some(language.as_str()))
+        crate::local_engine::transcribe_file(&audio_path, &model, &language)
     })
     .await
-    .map_err(|e| format!("local Whisper task panicked: {e}"))?
+    .map_err(|e| format!("local transcription task panicked: {e}"))?
 }
 
 async fn transcribe_gemini(

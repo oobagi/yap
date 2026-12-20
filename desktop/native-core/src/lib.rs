@@ -8,7 +8,7 @@ pub mod dictation;
 mod formatting;
 pub mod history;
 mod hotkey;
-mod local_whisper;
+mod local_engine;
 mod log;
 pub mod model_manager;
 mod model_output;
