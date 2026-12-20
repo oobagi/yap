@@ -31,7 +31,7 @@ const appBuildMetadata = {
 };
 
 /** Standalone HTML pages used by Electron windows (not SvelteKit routes). */
-const standalonePages = ["settings"];
+const standalonePages = ["settings", "setup"];
 
 /**
  * Vite plugin that serves standalone HTML entry points (settings)
