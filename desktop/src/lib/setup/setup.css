@@ -132,6 +132,16 @@ body {
   text-align: center;
 }
 
+.setup-sub {
+  max-width: 380px;
+  margin: -6px 0 0;
+  color: var(--settings-text-muted);
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+  text-wrap: balance;
+}
+
 .setup-icon {
   width: 112px;
   height: 112px;
@@ -151,6 +161,18 @@ body {
   font-size: 15px;
   line-height: 1.45;
   text-wrap: balance;
+}
+
+.setup-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: var(--settings-radius-button);
+  background: var(--settings-primary-soft);
+  color: var(--settings-primary-text);
+  font-size: 11px;
+  font-weight: 650;
+  vertical-align: 1px;
 }
 
 /* A grouped list: choices and rows share one rounded surface. */
@@ -516,7 +538,7 @@ button.setup-select:hover {
 }
 
 .setup-try-box {
-  min-height: 150px;
+  min-height: 120px;
   padding: 14px 16px;
   border: 1px solid var(--settings-border);
   border-radius: var(--settings-radius-surface);
@@ -534,6 +556,33 @@ button.setup-select:hover {
 .setup-try-box:focus,
 .setup-try-box.filled {
   border-color: var(--settings-primary-border);
+}
+
+.setup-tip {
+  margin: 14px 0 0;
+  color: var(--settings-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.setup-tip-keys {
+  display: inline-flex;
+  gap: 3px;
+  width: auto;
+  min-height: 0;
+  margin: 0 2px;
+  vertical-align: middle;
+}
+
+.setup-tip-keys .keycap-plus {
+  font-size: 11px;
+}
+
+.setup-tip-keys .keycap {
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
 }
 
 /* The step's one action sits right under its content. */

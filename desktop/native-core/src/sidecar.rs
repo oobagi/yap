@@ -50,15 +50,6 @@ pub enum OutMessage {
         action_label: String,
         visible: bool,
     },
-    Onboarding {
-        step: String,
-        text: String,
-        #[serde(rename = "hotkeyLabel")]
-        hotkey_label: String,
-    },
-    OnboardingPress {
-        pressed: bool,
-    },
     /// A finished transcription to keep in the drag stack instead of pasting.
     Held {
         text: String,

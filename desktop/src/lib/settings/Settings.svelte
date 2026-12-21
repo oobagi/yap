@@ -167,7 +167,6 @@
   let copyTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
 
   // Advanced
-  let onboardingComplete = $state(false);
   let setupComplete = $state(true);
   let cacheCleaning = $state(false);
   let cacheMessage = $state('Remove the temporary recording and debug log from this device.');
@@ -257,7 +256,6 @@
         lastFmtProvider = fmtProvider;
         fmtStyle = cfg.fmtStyle;
         fmtCustomPrompt = cfg.fmtCustomPrompt ?? '';
-        onboardingComplete = cfg.onboardingComplete;
         setupComplete = cfg.setupComplete ?? true;
         dgSmartFormat = cfg.dgSmartFormat;
         dgKeywords = cfg.dgKeywords;
@@ -458,7 +456,6 @@
       fmtModel,
       fmtStyle,
       fmtCustomPrompt,
-      onboardingComplete,
       setupComplete,
       dgSmartFormat,
       dgKeywords,
@@ -520,7 +517,6 @@
     fmtModel;
     fmtStyle;
     fmtCustomPrompt;
-    onboardingComplete;
     dgSmartFormat;
     dgKeywords;
     oaiPrompt;
@@ -1048,7 +1044,6 @@
     fmtModel = '';
     fmtStyle = 'casual';
     fmtCustomPrompt = '';
-    onboardingComplete = false;
     dgSmartFormat = true;
     dgKeywords = '';
     oaiPrompt = '';

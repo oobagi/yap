@@ -49,9 +49,6 @@ struct OverlayPalette {
     var controlFill: Color { isDark ? .white.opacity(0.15) : .black.opacity(0.08) }
     var actionFill: Color { isDark ? .white.opacity(0.9) : .black.opacity(0.84) }
     var actionText: Color { isDark ? .black.opacity(0.88) : .white.opacity(0.96) }
-    var keyFill: Color { isDark ? Color(white: 0.25) : Color(red: 0.92, green: 0.90, blue: 0.86) }
-    var keyBorder: Color { isDark ? Color(white: 0.45) : .black.opacity(0.18) }
-    var keyShadow: Color { .black.opacity(isDark ? 0.5 : 0.16) }
     var bar: Color { isDark ? .white : Color(red: 0.16, green: 0.14, blue: 0.12) }
 }
 
@@ -446,7 +443,7 @@ class OverlayPanel: NSPanel {
             withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.35)) {
                 overlayState.mode = .idle
             }
-            if !overlayState.alwaysVisible && overlayState.onboardingStep == nil {
+            if !overlayState.alwaysVisible {
                 slideOut()
             }
 
@@ -603,40 +600,12 @@ class OverlayPanel: NSPanel {
             showAtRest()
         } else {
             overlayState.permissionPrompt = nil
-            if !overlayState.alwaysVisible && overlayState.mode == .idle && overlayState.onboardingStep == nil {
+            if !overlayState.alwaysVisible && overlayState.mode == .idle {
                 slideOut()
             }
         }
         updateButtonTargets()
         updatePillTarget()
-    }
-
-    func applyOnboarding(step: String?, text: String?, hotkeyLabel: String?) {
-        if let label = hotkeyLabel {
-            overlayState.hotkeyLabel = label
-        }
-        if let stepStr = step, let parsed = OnboardingStep.from(stepStr) {
-            withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.5)) {
-                overlayState.onboardingStep = parsed
-            }
-            overlayState.onboardingText = text ?? ""
-            showAtRest()
-        } else {
-            withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.35)) {
-                overlayState.onboardingStep = nil
-            }
-            overlayState.onboardingText = ""
-            if !overlayState.alwaysVisible && overlayState.mode == .idle {
-                slideOut()
-            }
-        }
-        updatePillTarget()
-    }
-
-    func applyOnboardingPress(_ pressed: Bool) {
-        withAnimation(.spring(response: pressed ? 0.2 : 0.35, dampingFraction: pressed ? 0.7 : 0.5)) {
-            overlayState.isPressed = pressed
-        }
     }
 
     func applyConfig(gradientEnabled: Bool?, alwaysVisible: Bool?, appearanceMode: String?, hotkeyLabel: String?, holdForDrag: Bool? = nil) {
@@ -651,7 +620,7 @@ class OverlayPanel: NSPanel {
         if let label = hotkeyLabel { overlayState.hotkeyLabel = label }
         if let visible = alwaysVisible {
             overlayState.alwaysVisible = visible
-            if overlayState.mode == .idle && overlayState.onboardingStep == nil {
+            if overlayState.mode == .idle {
                 if visible { showAtRest() } else { slideOut() }
             }
         }
@@ -663,7 +632,6 @@ class OverlayPanel: NSPanel {
     private var isMinimizedIdle: Bool {
         overlayState.mode == .idle
             && overlayState.permissionPrompt == nil
-            && overlayState.onboardingStep == nil
     }
 
     private func updateHitPanels() {
@@ -761,7 +729,7 @@ class OverlayPanel: NSPanel {
 
     private func updatePillTarget() {
         let cx = frame.width / 2
-        let isExpanded = overlayState.mode != .idle || overlayState.onboardingStep != nil || overlayState.permissionPrompt != nil
+        let isExpanded = overlayState.mode != .idle || overlayState.permissionPrompt != nil
         if overlayState.permissionPrompt != nil {
             permissionHitRegion = NSRect(
                 x: cx - OverlayLayout.permissionCardHitWidth / 2,
@@ -831,26 +799,9 @@ class OverlayPanel: NSPanel {
     }
 
     private func expandedPillContentWidth() -> CGFloat {
-        guard showHoldPromptInPill else {
-            return overlayState.isHandsFree
-                ? OverlayLayout.pillHandsFreeContentWidth
-                : OverlayLayout.pillRegularContentWidth
-        }
-
-        let suffix = overlayState.onboardingStep == .welcome ? "to finish" : "to continue"
-        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        let keyFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let textWidth = ("Hold " as NSString).size(withAttributes: [.font: font]).width
-            + (overlayState.hotkeyLabel as NSString).size(withAttributes: [.font: keyFont]).width
-            + (suffix as NSString).size(withAttributes: [.font: font]).width
-        return textWidth + 20 + 6 + 24
-    }
-
-    private var showHoldPromptInPill: Bool {
-        guard let step = overlayState.onboardingStep, overlayState.mode == .idle || overlayState.mode == .noSpeech else {
-            return false
-        }
-        return step == .welcome
+        overlayState.isHandsFree
+            ? OverlayLayout.pillHandsFreeContentWidth
+            : OverlayLayout.pillRegularContentWidth
     }
 }
 
@@ -864,23 +815,6 @@ struct PermissionPrompt: Equatable {
     let title: String
     let message: String
     let actionLabel: String
-}
-
-enum OnboardingStep: Hashable {
-    case tryIt
-    case doubleTapTip
-    case clickTip
-    case welcome
-
-    static func from(_ str: String) -> OnboardingStep? {
-        switch str {
-        case "tryIt": return .tryIt
-        case "doubleTapTip": return .doubleTapTip
-        case "clickTip": return .clickTip
-        case "welcome": return .welcome
-        default: return nil
-        }
-    }
 }
 
 struct ShakeEffect: GeometryEffect {
@@ -900,11 +834,8 @@ class OverlayState: ObservableObject {
     @Published var audioLevel: Float = 0
     @Published var bandLevels: [Float] = Array(repeating: 0, count: 11)
     @Published var permissionPrompt: PermissionPrompt? = nil
-    @Published var onboardingStep: OnboardingStep? = nil
-    @Published var onboardingText: String = ""
     @Published var hotkeyLabel: String = "fn"
     @Published var shakeToken: UUID = UUID()
-    @Published var isPressed: Bool = false
     @Published var isHandsFree: Bool = false
     @Published var isPaused: Bool = false
     @Published var isHovering: Bool = false
@@ -927,7 +858,6 @@ class OverlayState: ObservableObject {
     var onStop: (() -> Void)?
     var onClickToRecord: (() -> Void)?
     var onOpenSettings: (() -> Void)?
-    var isOnboarding: Bool { permissionPrompt == nil && onboardingStep != nil }
 }
 
 // MARK: - SwiftUI Views
@@ -939,9 +869,9 @@ struct OverlayView: View {
 
     static let canvasSpace = "overlayCanvas"
 
-    private var isActive: Bool { state.mode != .idle || state.isOnboarding || state.permissionPrompt != nil }
-    private var isExpanded: Bool { state.mode != .idle || state.isOnboarding || state.permissionPrompt != nil }
-    private var isMinimized: Bool { state.mode == .idle && !state.isOnboarding && state.permissionPrompt == nil }
+    private var isActive: Bool { state.mode != .idle || state.permissionPrompt != nil }
+    private var isExpanded: Bool { state.mode != .idle || state.permissionPrompt != nil }
+    private var isMinimized: Bool { state.mode == .idle && state.permissionPrompt == nil }
     /// The idle pill opens into a record / settings bar while hovered.
     private var showsHoverControls: Bool { isMinimized && state.isHovering }
     /// The pill is drawn at full bar size: active, or idle and hovered.
@@ -956,7 +886,7 @@ struct OverlayView: View {
         default:
             if state.isHovering { return 0.15 }
             if state.permissionPrompt != nil { return 0.3 }
-            return state.isOnboarding ? 0.3 : 0.4
+            return 0.4
         }
     }
 
@@ -993,15 +923,6 @@ struct OverlayView: View {
                     if let prompt = state.permissionPrompt,
                        state.mode == .idle || state.mode == .noSpeech {
                         PermissionCardView(prompt: prompt)
-                            .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .bottom)))
-                    }
-
-                    // Shared prompt card for onboarding.
-                    if state.permissionPrompt == nil,
-                       state.onboardingStep != nil,
-                       state.mode == .idle || state.mode == .noSpeech {
-                        PromptCardView(step: state.onboardingStep!, hotkeyLabel: state.hotkeyLabel)
-                            .id(state.onboardingStep)
                             .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .bottom)))
                     }
 
@@ -1069,18 +990,15 @@ struct OverlayView: View {
                         guard state.mode != .processing else { return }
                         state.onClickToRecord?()
                     }
-                    .scaleEffect(pillScale * audioBounceFactor * (state.isPressed ? 0.85 : 1.0) * (state.mode == .processing ? 0.8 : 1.0))
-                    .opacity(state.isPressed ? 0.7 : 1.0)
+                    .scaleEffect(pillScale * audioBounceFactor * (state.mode == .processing ? 0.8 : 1.0))
                     .modifier(ShakeEffect(progress: shakeProgress))
                     .animation(.spring(response: 0.25, dampingFraction: 0.45, blendDuration: 0.05), value: state.audioLevel)
-                    .animation(.spring(response: 0.4, dampingFraction: 0.8), value: state.onboardingStep)
                     .animation(.spring(response: 0.4, dampingFraction: 0.8), value: state.mode)
                     .animation(.spring(response: 0.35, dampingFraction: 0.8), value: state.isHandsFree)
                     .animation(.spring(response: 0.3, dampingFraction: 0.8), value: state.isPaused)
                     .animation(.spring(response: 0.3, dampingFraction: 0.7), value: state.isHovering)
                 }
                 .offset(y: stackYOffset)
-                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: state.onboardingStep)
                 .animation(.spring(response: 0.4, dampingFraction: 0.8), value: state.mode)
                 .animation(.spring(response: 0.45, dampingFraction: 0.7), value: state.mode == .recording && state.isHandsFree)
                 .animation(.easeOut(duration: 0.35), value: showRecordingTimer)
@@ -1113,70 +1031,58 @@ struct OverlayView: View {
         return "\(s / 60):\(String(format: "%02d", s % 60))"
     }
 
-    private var showHoldPromptInPill: Bool {
-        guard let step = state.onboardingStep, state.mode == .idle || state.mode == .noSpeech else { return false }
-        return step == .welcome
-    }
-
     @ViewBuilder
     private var pillContent: some View {
-        if showHoldPromptInPill {
-            PromptInlineView(step: state.onboardingStep!, hotkeyLabel: state.hotkeyLabel)
-                .transition(.opacity)
-        } else {
-            switch state.mode {
-            case .pending, .recording, .processing:
-                ZStack {
-                    BarVisualizer(
-                        bandLevels: state.mode == .pending ? Array(repeating: 0, count: 11) : state.bandLevels,
-                        isProcessing: state.mode == .processing,
-                        isActive: state.mode != .pending
-                    )
-                        .frame(width: 52, height: 28)
-                        .opacity(state.isHandsFree && state.isPaused ? 0 : 1)
+        switch state.mode {
+        case .pending, .recording, .processing:
+            ZStack {
+                BarVisualizer(
+                    bandLevels: state.mode == .pending ? Array(repeating: 0, count: 11) : state.bandLevels,
+                    isProcessing: state.mode == .processing,
+                    isActive: state.mode != .pending
+                )
+                    .frame(width: 52, height: 28)
+                    .opacity(state.isHandsFree && state.isPaused ? 0 : 1)
 
-                    if state.isHandsFree && state.isPaused {
-                        flatBars
-                    }
-
-                    Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(palette.text.opacity(0.9))
-                        .frame(width: 26, height: 26)
-                        .background(Circle().fill(palette.controlFill))
-                        .contentShape(Circle())
-                        .onTapGesture { state.onPauseResume?() }
-                        .offset(x: state.isHandsFree ? -49 : 0)
-                        .scaleEffect(state.isHandsFree ? 1 : 0.001)
-                        .opacity(state.isHandsFree ? 1 : 0)
-
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Circle().fill(Color.red.opacity(0.85)))
-                        .contentShape(Circle())
-                        .onTapGesture { state.onStop?() }
-                        .offset(x: state.isHandsFree ? 49 : 0)
-                        .scaleEffect(state.isHandsFree ? 1 : 0.001)
-                        .opacity(state.isHandsFree ? 1 : 0)
+                if state.isHandsFree && state.isPaused {
+                    flatBars
                 }
-                .frame(width: state.isHandsFree ? 124 : 52, height: 28)
 
-            case .noSpeech:
+                Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(palette.text.opacity(0.9))
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(palette.controlFill))
+                    .contentShape(Circle())
+                    .onTapGesture { state.onPauseResume?() }
+                    .offset(x: state.isHandsFree ? -49 : 0)
+                    .scaleEffect(state.isHandsFree ? 1 : 0.001)
+                    .opacity(state.isHandsFree ? 1 : 0)
+
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.red.opacity(0.85)))
+                    .contentShape(Circle())
+                    .onTapGesture { state.onStop?() }
+                    .offset(x: state.isHandsFree ? 49 : 0)
+                    .scaleEffect(state.isHandsFree ? 1 : 0.001)
+                    .opacity(state.isHandsFree ? 1 : 0)
+            }
+            .frame(width: state.isHandsFree ? 124 : 52, height: 28)
+
+        case .noSpeech:
+            flatBars.transition(.opacity)
+
+        case .error:
+            flatBars.transition(.opacity)
+
+        case .idle:
+            if state.permissionPrompt != nil {
                 flatBars.transition(.opacity)
-
-            case .error:
-                flatBars.transition(.opacity)
-
-            case .idle:
-                if state.permissionPrompt != nil {
-                    flatBars.transition(.opacity)
-                } else if state.isOnboarding {
-                    flatBars.transition(.opacity)
-                } else {
-                    EmptyView()
-                }
+            } else {
+                EmptyView()
             }
         }
     }
@@ -1254,22 +1160,6 @@ struct LavaLampBackground: View {
     }
 }
 
-struct KeyCapView: View {
-    let label: String
-    @Environment(\.colorScheme) private var colorScheme
-    private var palette: OverlayPalette { OverlayPalette(colorScheme: colorScheme) }
-
-    var body: some View {
-        Text(label)
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
-            .foregroundColor(palette.text)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 5).fill(palette.keyFill))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(palette.keyBorder, lineWidth: 1))
-            .shadow(color: palette.keyShadow, radius: 1, y: 1)
-    }
-}
-
 struct ErrorCardView: View {
     let message: String
     @Environment(\.colorScheme) private var colorScheme
@@ -1343,63 +1233,6 @@ struct PermissionCardView: View {
             RoundedRectangle(cornerRadius: 18).strokeBorder(palette.border, lineWidth: 1)
         )
         .allowsHitTesting(false)
-    }
-}
-
-struct PromptInlineView: View {
-    let step: OnboardingStep
-    var hotkeyLabel: String = "fn"
-    @Environment(\.colorScheme) private var colorScheme
-    private var palette: OverlayPalette { OverlayPalette(colorScheme: colorScheme) }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text("Hold")
-            KeyCapView(label: hotkeyLabel)
-            Text(step == .welcome ? "to finish" : "to continue")
-        }
-        .font(.system(size: 12, weight: .medium))
-        .foregroundColor(palette.secondaryText)
-    }
-}
-
-struct PromptCardView: View {
-    let step: OnboardingStep
-    var hotkeyLabel: String = "fn"
-    @Environment(\.colorScheme) private var colorScheme
-    private var palette: OverlayPalette { OverlayPalette(colorScheme: colorScheme) }
-
-    var body: some View {
-        cardContent
-            .font(.system(size: 15, weight: .medium))
-            .foregroundColor(palette.text)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .fixedSize()
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 25).fill(palette.pillFill.opacity(palette.pillExpandedOpacity))
-                    RoundedRectangle(cornerRadius: 25).fill(.thinMaterial)
-                }
-                .shadow(color: palette.shadow, radius: 16, y: 4)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 25).strokeBorder(palette.border, lineWidth: 1)
-            )
-    }
-
-    @ViewBuilder
-    private var cardContent: some View {
-        switch step {
-        case .tryIt:
-            HStack(spacing: 6) { Text("Hold"); KeyCapView(label: hotkeyLabel); Text("to start recording") }
-        case .doubleTapTip:
-            HStack(spacing: 6) { Text("Double-tap"); KeyCapView(label: hotkeyLabel); Text("for hands-free recording") }
-        case .clickTip:
-            Text("Click the pill for hands-free recording")
-        case .welcome:
-            Text("You're all set — enjoy! 🎉")
-        }
     }
 }
 
