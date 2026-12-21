@@ -409,11 +409,11 @@
   </svg>
 {/snippet}
 
-{#snippet head(glyph: string, title: string, sub: string)}
+{#snippet head(glyph: string, title: string, sub = '')}
   <div class="setup-head">
     <span class="setup-glyph">{@render icon(glyph, 26)}</span>
     <h1>{title}</h1>
-    <p class="setup-sub">{sub}</p>
+    {#if sub}<p class="setup-sub">{sub}</p>{/if}
   </div>
 {/snippet}
 
@@ -490,20 +490,14 @@
           <img class="setup-icon" src="./favicon.png" alt="" />
           <h1>Welcome to Yap</h1>
           <p class="setup-lead">Hold a key, talk, and your words land wherever you type.</p>
-          <ol class="setup-overview">
-            {#if isMac}<li><span class="setup-option-icon">{@render icon('shield', 18)}</span>Allow access</li>{/if}
-            <li><span class="setup-option-icon">{@render icon('mic', 18)}</span>Choose how Yap hears you</li>
-            <li><span class="setup-option-icon">{@render icon('pen', 18)}</span>Choose how Yap tidies your words</li>
-            <li><span class="setup-option-icon">{@render icon('keyboard', 18)}</span>Try it</li>
-          </ol>
         {:else if step === 'permissions'}
-          {@render head('shield', 'Allow access', 'Yap needs two permissions to hear you and type for you.')}
+          {@render head('shield', 'Allow access', 'So Yap can hear you and type for you.')}
           <div class="setup-list">
             <div class="setup-row">
               <span class="setup-option-icon">{@render icon('mic')}</span>
               <span class="setup-row-text">
                 <span class="setup-row-label">Microphone</span>
-                <span class="setup-row-detail">Hears you while you hold the key</span>
+                <span class="setup-row-detail">Hears you while you talk</span>
               </span>
               {#if permissions?.microphone === 'granted'}
                 <span class="setup-ok">{@render check()} Allowed</span>
@@ -517,7 +511,7 @@
               <span class="setup-option-icon">{@render icon('access')}</span>
               <span class="setup-row-text">
                 <span class="setup-row-label">Accessibility</span>
-                <span class="setup-row-detail">Types your words into the app you're using. Yap restarts once you allow it.</span>
+                <span class="setup-row-detail">Types into your apps. Yap restarts after.</span>
               </span>
               {#if permissions?.accessibility}
                 <span class="setup-ok">{@render check()} Allowed</span>
@@ -527,10 +521,10 @@
             </div>
           </div>
         {:else if step === 'speech'}
-          {@render head('mic', 'Speech to text', 'This turns your voice into words. Choose where it runs.')}
+          {@render head('mic', 'Speech to text', 'Turns your voice into text.')}
           <div class="setup-list" role="radiogroup" aria-label="Speech to text">
             <div class="setup-choice" class:selected={speechChoice === 'local'}>
-              {@render option(speechChoice === 'local', 'laptop', 'On this computer', 'Free and private. Works offline.', () => (speechChoice = 'local'), 'Recommended')}
+              {@render option(speechChoice === 'local', 'laptop', 'On this computer', 'Free, private, and offline', () => (speechChoice = 'local'), 'Recommended')}
               {#if speechChoice === 'local'}
                 <div class="setup-panel">
                   {#if !catalog}
@@ -567,11 +561,11 @@
             </div>
             {#if isMac}
               <div class="setup-choice" class:selected={speechChoice === 'apple'}>
-                {@render option(speechChoice === 'apple', 'apple', 'Apple speech', 'Built into macOS 26 and later. Nothing to download.', () => (speechChoice = 'apple'))}
+                {@render option(speechChoice === 'apple', 'apple', 'Apple speech', 'Built into macOS 26', () => (speechChoice = 'apple'))}
               </div>
             {/if}
             <div class="setup-choice" class:selected={speechChoice === 'cloud'}>
-              {@render option(speechChoice === 'cloud', 'cloud', 'Cloud service', 'Gemini, OpenAI, and more. Needs your API key.', () => (speechChoice = 'cloud'))}
+              {@render option(speechChoice === 'cloud', 'cloud', 'Cloud service', 'Needs an API key', () => (speechChoice = 'cloud'))}
               {#if speechChoice === 'cloud'}
                 <div class="setup-panel">
                   {@render cloudFields(speechClouds, speechCloud, (value) => (speechCloud = value), speechKey, (value) => (speechKey = value), false)}
@@ -580,20 +574,10 @@
             </div>
           </div>
         {:else if step === 'cleanup'}
-          {@render head('pen', 'Cleanup', 'After Yap hears you, an AI model fixes punctuation and drops filler words before pasting.')}
-          <div class="setup-example" aria-label="Example">
-            <div class="setup-example-row">
-              <span class="setup-example-tag">You say</span>
-              <span class="setup-example-said">um so can you send me the uh report by friday</span>
-            </div>
-            <div class="setup-example-row">
-              <span class="setup-example-tag">Yap types</span>
-              <span>Can you send me the report by Friday?</span>
-            </div>
-          </div>
+          {@render head('pen', 'Cleanup', 'Fixes punctuation and removes filler words like “um.”')}
           <div class="setup-list" role="radiogroup" aria-label="Cleanup">
             <div class="setup-choice" class:selected={cleanupChoice === 'ollama'}>
-              {@render option(cleanupChoice === 'ollama', 'laptop', 'On this computer', 'Free and private. Runs in Ollama, a free app.', () => (cleanupChoice = 'ollama'), 'Recommended')}
+              {@render option(cleanupChoice === 'ollama', 'laptop', 'On this computer', 'Free and private, using Ollama', () => (cleanupChoice = 'ollama'), 'Recommended')}
               {#if cleanupChoice === 'ollama'}
                 <div class="setup-panel">
                   <div class="setup-model">
@@ -611,9 +595,6 @@
                       <button class="setup-pill primary" type="button" onclick={pullFormatter}>Download</button>
                     {/if}
                   </div>
-                  {#if ollama && !ollama.serviceAvailable}
-                    <p class="setup-hint">Install Ollama and open it. Yap finds it when you come back.</p>
-                  {/if}
                   {#if ollamaPull}
                     {@render progress(percentOf(ollamaPull), 'Downloading')}
                   {/if}
@@ -623,11 +604,11 @@
             </div>
             {#if isMac}
               <div class="setup-choice" class:selected={cleanupChoice === 'apple'}>
-                {@render option(cleanupChoice === 'apple', 'apple', 'Apple Intelligence', 'Built into macOS. Needs Apple Intelligence turned on.', () => (cleanupChoice = 'apple'))}
+                {@render option(cleanupChoice === 'apple', 'apple', 'Apple Intelligence', 'Built into macOS', () => (cleanupChoice = 'apple'))}
               </div>
             {/if}
             <div class="setup-choice" class:selected={cleanupChoice === 'cloud'}>
-              {@render option(cleanupChoice === 'cloud', 'cloud', 'Cloud service', 'Gemini, OpenAI, and more. Needs your API key.', () => (cleanupChoice = 'cloud'))}
+              {@render option(cleanupChoice === 'cloud', 'cloud', 'Cloud service', 'Needs an API key', () => (cleanupChoice = 'cloud'))}
               {#if cleanupChoice === 'cloud'}
                 <div class="setup-panel">
                   {@render cloudFields(cleanupClouds, cleanupCloud, (value) => (cleanupCloud = value), cleanupKey, (value) => (cleanupKey = value), usesSpeechKey)}
@@ -635,11 +616,11 @@
               {/if}
             </div>
             <div class="setup-choice" class:selected={cleanupChoice === 'off'}>
-              {@render option(cleanupChoice === 'off', 'off', 'Off', 'Pastes exactly what you said.', () => (cleanupChoice = 'off'))}
+              {@render option(cleanupChoice === 'off', 'off', 'Off', 'Pastes exactly what you said', () => (cleanupChoice = 'off'))}
             </div>
           </div>
         {:else if step === 'try'}
-          {@render head('keyboard', 'Try it', 'Let go when you finish. Your words appear in the box below.')}
+          {@render head('keyboard', 'Try it')}
           <div class="keycap-stack setup-keys">
             <span class="setup-try-word">Hold</span>
             {@render keys()}
@@ -653,11 +634,7 @@
             placeholder="Your words show up here"
             rows="4"
           ></textarea>
-          <ul class="setup-tips">
-            <li><span class="setup-tip-label">Hands-free</span><span class="setup-tip-text">Double-tap <span class="keycap-stack setup-tip-keys">{@render keys()}</span> to record without holding.</span></li>
-            <li><span class="setup-tip-label">The pill</span><span class="setup-tip-text">Click the pill at the bottom of your screen.</span></li>
-            <li><span class="setup-tip-label">Settings</span><span class="setup-tip-text">Open it anytime from the Yap icon in your {isMac ? 'menu bar' : 'system tray'}.</span></li>
-          </ul>
+          <p class="setup-tip">Double-tap <span class="keycap-stack setup-tip-keys">{@render keys()}</span> for hands-free, or click the pill.</p>
         {/if}
 
         <div class="setup-cta">

@@ -163,54 +163,6 @@ body {
   text-wrap: balance;
 }
 
-/* Welcome: what setup covers, one row per step. */
-.setup-overview {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 28px 0 0;
-  padding: 0;
-  list-style: none;
-  text-align: left;
-}
-
-.setup-overview li {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-/* Cleanup: one before and after, so the step shows what it does. */
-.setup-example {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 16px;
-  padding: 12px 16px;
-  border: 1px solid var(--settings-border);
-  border-radius: var(--settings-radius-surface);
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.setup-example-row {
-  display: flex;
-  gap: 12px;
-}
-
-.setup-example-tag {
-  flex: none;
-  width: 64px;
-  color: var(--settings-text-muted);
-  font-weight: 600;
-}
-
-.setup-example-said {
-  color: var(--settings-text-muted);
-}
-
 .setup-badge {
   display: inline-block;
   margin-left: 8px;
@@ -221,13 +173,6 @@ body {
   font-size: 11px;
   font-weight: 650;
   vertical-align: 1px;
-}
-
-.setup-hint {
-  margin: 10px 0 0;
-  color: var(--settings-text-muted);
-  font-size: 12.5px;
-  line-height: 1.4;
 }
 
 /* A grouped list: choices and rows share one rounded surface. */
@@ -613,31 +558,11 @@ button.setup-select:hover {
   border-color: var(--settings-primary-border);
 }
 
-/* Try it: the other ways to record, as short labeled lines. */
-.setup-tips {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 18px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.setup-tips li {
-  display: flex;
-  gap: 12px;
-}
-
-.setup-tip-label {
-  flex: none;
-  width: 76px;
-  font-weight: 650;
-}
-
-.setup-tip-text {
+.setup-tip {
+  margin: 14px 0 0;
   color: var(--settings-text-muted);
+  font-size: 13px;
+  text-align: center;
 }
 
 .setup-tip-keys {
