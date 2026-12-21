@@ -1,6 +1,6 @@
 [package]
 name = "yap"
-version = "4.5.1"
+version = "4.5.2"
 description = "Yap - Cross-platform voice-to-text"
 authors = ["igaboo"]
 edition = "2021"
