@@ -35,7 +35,6 @@ export interface AppConfig {
   fmtModel: string;
   fmtStyle: FormattingStyle;
   fmtCustomPrompt: string;
-  onboardingComplete: boolean;
   setupComplete: boolean;
   dgSmartFormat: boolean;
   dgKeywords: string;
@@ -105,7 +104,6 @@ function defaultConfig(): AppConfig {
     fmtModel: "",
     fmtStyle: "formatted",
     fmtCustomPrompt: "",
-    onboardingComplete: false,
     setupComplete: false,
     dgSmartFormat: true,
     dgKeywords: "",

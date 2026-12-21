@@ -18,14 +18,12 @@ use crate::vad;
 
 const SOUND_START_PRESS: &str = "Blow";
 const SOUND_HANDS_FREE: &str = "HandsFree";
-const SOUND_NEXT: &str = "Pop";
 const SOUND_SKIP: &str = "Skip";
 const SHORT_TAP_TIP_GRACE: Duration =
     Duration::from_millis((hotkey::DOUBLE_TAP_WINDOW * 1000.0) as u64 + 100);
 const HOLD_TO_RECORD_DELAY: Duration = Duration::from_millis(250);
 const PRE_RECORDING_CUE_DELAY: Duration = Duration::from_millis(220);
 const SILENCE_PEAK_THRESHOLD: f32 = 0.15;
-const ONBOARDING_HOLD_CONFIRM_DELAY: Duration = Duration::from_millis(600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RuntimeState {
@@ -35,25 +33,6 @@ enum RuntimeState {
     TapPending,
     Paused,
     Processing,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OnboardingStep {
-    TryIt,
-    DoubleTapTip,
-    ClickTip,
-    Welcome,
-}
-
-impl OnboardingStep {
-    fn to_str(self) -> &'static str {
-        match self {
-            Self::TryIt => "tryIt",
-            Self::DoubleTapTip => "doubleTapTip",
-            Self::ClickTip => "clickTip",
-            Self::Welcome => "welcome",
-        }
-    }
 }
 
 pub trait DictationHost: Send + Sync + 'static {
@@ -70,10 +49,6 @@ static RECORDING_PAUSED_DURATION: once_cell::sync::Lazy<Mutex<Duration>> =
     once_cell::sync::Lazy::new(|| Mutex::new(Duration::ZERO));
 static PEAK_LEVEL: once_cell::sync::Lazy<Mutex<f32>> =
     once_cell::sync::Lazy::new(|| Mutex::new(0.0));
-static ONBOARDING_STEP: once_cell::sync::Lazy<Mutex<Option<OnboardingStep>>> =
-    once_cell::sync::Lazy::new(|| Mutex::new(None));
-static ONBOARDING_HOLD_STARTED_AT: once_cell::sync::Lazy<Mutex<Option<Instant>>> =
-    once_cell::sync::Lazy::new(|| Mutex::new(None));
 static HANDS_FREE_RECORDING: once_cell::sync::Lazy<Mutex<bool>> =
     once_cell::sync::Lazy::new(|| Mutex::new(false));
 static IGNORE_PENDING_KEY_UP: AtomicBool = AtomicBool::new(false);
@@ -121,7 +96,6 @@ pub fn start(host: Arc<dyn DictationHost>) -> Result<(), String> {
     spawn_overlay(&cfg);
     set_state(RuntimeState::Idle);
     clear_permission_prompt_if_available();
-    start_onboarding_if_needed(&cfg);
     emit(
         "dictation:runtime-started",
         json!({
@@ -174,7 +148,6 @@ pub fn stop() -> Result<(), String> {
     RUNNING.store(false, Ordering::SeqCst);
     reset_active_runtime();
     set_state(RuntimeState::Idle);
-    set_onboarding_step(None);
     stop_overlay();
     emit("dictation:runtime-stopped", Value::Null);
     if let Ok(mut host) = HOST.lock() {
@@ -198,9 +171,6 @@ fn reset_active_runtime() {
     if let Ok(mut peak) = PEAK_LEVEL.lock() {
         *peak = 0.0;
     }
-    if let Ok(mut hold_started_at) = ONBOARDING_HOLD_STARTED_AT.lock() {
-        *hold_started_at = None;
-    }
     if let Ok(mut active_hands_free) = HANDS_FREE_RECORDING.lock() {
         *active_hands_free = false;
     }
@@ -213,19 +183,6 @@ fn on_key_down() {
         && is_hands_free_recording()
     {
         stop_and_process();
-        return;
-    }
-
-    if let Some(step) = onboarding_step() {
-        match step {
-            OnboardingStep::TryIt => {
-                let _ = begin_press_to_record();
-            }
-            OnboardingStep::Welcome => {
-                start_onboarding_hold(step);
-            }
-            OnboardingStep::DoubleTapTip | OnboardingStep::ClickTip => {}
-        }
         return;
     }
 
@@ -325,18 +282,6 @@ fn start_recording_for_generation(generation: u64, hands_free: bool) -> bool {
                 *peak = 0.0;
             }
             set_state(RuntimeState::Recording);
-            complete_onboarding_recording_action(
-                if hands_free {
-                    OnboardingStep::DoubleTapTip
-                } else {
-                    OnboardingStep::TryIt
-                },
-                if hands_free {
-                    OnboardingStep::ClickTip
-                } else {
-                    OnboardingStep::DoubleTapTip
-                },
-            );
             true
         }
         Err(error) => {
@@ -350,15 +295,6 @@ fn start_recording_for_generation(generation: u64, hands_free: bool) -> bool {
 }
 
 fn on_key_up() {
-    if ONBOARDING_HOLD_STARTED_AT
-        .lock()
-        .map(|hold| hold.is_some())
-        .unwrap_or(false)
-    {
-        clear_onboarding_hold();
-        return;
-    }
-
     if state() == RuntimeState::PressPending {
         begin_tap_pending("quick tap", true);
         return;
@@ -387,12 +323,6 @@ fn on_key_up() {
 }
 
 fn on_double_tap() {
-    if let Some(step) = onboarding_step() {
-        if step != OnboardingStep::DoubleTapTip {
-            return;
-        }
-    }
-
     match state() {
         RuntimeState::Recording if !is_hands_free_recording() => {
             if let Ok(mut active_hands_free) = HANDS_FREE_RECORDING.lock() {
@@ -412,13 +342,7 @@ fn on_double_tap() {
 fn on_overlay_pill_click() {
     match state() {
         RuntimeState::Idle => {
-            if let Some(step) = onboarding_step() {
-                if step == OnboardingStep::ClickTip && begin_hands_free_recording(false) {
-                    advance_onboarding_step(OnboardingStep::Welcome);
-                }
-            } else {
-                let _ = begin_hands_free_recording(false);
-            }
+            let _ = begin_hands_free_recording(false);
         }
         RuntimeState::Recording if !is_hands_free_recording() => {
             if let Ok(mut active_hands_free) = HANDS_FREE_RECORDING.lock() {
@@ -494,79 +418,6 @@ fn begin_tap_pending(reason: &'static str, play_skip_sound: bool) {
             set_state(RuntimeState::Idle);
         })
         .ok();
-}
-
-fn start_onboarding_if_needed(cfg: &AppConfig) {
-    // The setup window teaches the first recording; the pill tips follow it.
-    if cfg.onboarding_complete || !cfg.setup_complete {
-        set_onboarding_step(None);
-    } else {
-        set_onboarding_step(Some(OnboardingStep::TryIt));
-    }
-}
-
-fn onboarding_step() -> Option<OnboardingStep> {
-    ONBOARDING_STEP.lock().map(|step| *step).unwrap_or(None)
-}
-
-fn set_onboarding_step(step: Option<OnboardingStep>) {
-    if let Ok(mut active_step) = ONBOARDING_STEP.lock() {
-        *active_step = step;
-    }
-    emit_overlay_onboarding(step);
-}
-
-fn advance_onboarding_step(next: OnboardingStep) {
-    play_sound(SOUND_NEXT);
-    set_onboarding_step(Some(next));
-}
-
-fn complete_onboarding_recording_action(expected: OnboardingStep, next: OnboardingStep) {
-    if onboarding_step() == Some(expected) {
-        advance_onboarding_step(next);
-    }
-}
-
-fn start_onboarding_hold(step: OnboardingStep) {
-    if step != OnboardingStep::Welcome {
-        return;
-    }
-
-    let started_at = Instant::now();
-    if let Ok(mut hold_started_at) = ONBOARDING_HOLD_STARTED_AT.lock() {
-        *hold_started_at = Some(started_at);
-    }
-    emit_overlay_onboarding_press(true);
-
-    std::thread::spawn(move || {
-        std::thread::sleep(ONBOARDING_HOLD_CONFIRM_DELAY);
-        let should_advance = ONBOARDING_HOLD_STARTED_AT
-            .lock()
-            .map(|hold_started_at| hold_started_at.is_some_and(|active| active == started_at))
-            .unwrap_or(false)
-            && onboarding_step() == Some(step);
-
-        if !should_advance {
-            return;
-        }
-
-        clear_onboarding_hold();
-        finalize_onboarding();
-    });
-}
-
-fn clear_onboarding_hold() {
-    if let Ok(mut hold_started_at) = ONBOARDING_HOLD_STARTED_AT.lock() {
-        *hold_started_at = None;
-    }
-    emit_overlay_onboarding_press(false);
-}
-
-fn finalize_onboarding() {
-    let _ = config::update(|cfg| {
-        cfg.onboarding_complete = true;
-    });
-    set_onboarding_step(None);
 }
 
 /// Start live transcription when the selected local model streams. Audio is
@@ -1254,7 +1105,6 @@ fn handle_overlay_event(event: String, text: Option<String>) {
             HELD_COUNT.store(0, Ordering::SeqCst);
             let cfg = config::get();
             emit_overlay_config(&cfg);
-            emit_overlay_onboarding(onboarding_step());
             emit_overlay_state(
                 state_label(state()).to_string(),
                 is_hands_free_recording(),
@@ -1398,64 +1248,6 @@ fn emit_overlay_error(message: &str) {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn emit_overlay_error(_message: &str) {}
-
-#[cfg(target_os = "macos")]
-fn emit_overlay_onboarding(step: Option<OnboardingStep>) {
-    let cfg = config::get();
-    let hotkey_label = HotkeySpec::parse(&cfg.hotkey).label();
-    let (step, text) = match step {
-        Some(step) => (
-            step.to_str().to_string(),
-            onboarding_text(step, &hotkey_label),
-        ),
-        None => (String::new(), String::new()),
-    };
-
-    crate::sidecar::send(&crate::sidecar::OutMessage::Onboarding {
-        step,
-        text,
-        hotkey_label,
-    });
-}
-
-#[cfg(target_os = "windows")]
-fn emit_overlay_onboarding(step: Option<OnboardingStep>) {
-    crate::win_overlay::update_state(|overlay| {
-        overlay.onboarding_step =
-            step.and_then(|step| crate::win_overlay::OnboardingStep::from_str(step.to_str()));
-    });
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn emit_overlay_onboarding(_step: Option<OnboardingStep>) {}
-
-#[cfg(target_os = "macos")]
-fn emit_overlay_onboarding_press(pressed: bool) {
-    crate::sidecar::send(&crate::sidecar::OutMessage::OnboardingPress { pressed });
-}
-
-#[cfg(target_os = "windows")]
-fn emit_overlay_onboarding_press(pressed: bool) {
-    crate::win_overlay::update_state(|overlay| {
-        overlay.is_pressed = pressed;
-    });
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn emit_overlay_onboarding_press(_pressed: bool) {}
-
-fn onboarding_text(step: OnboardingStep, hotkey_label: &str) -> String {
-    match step {
-        OnboardingStep::TryIt => {
-            format!("Hold <span class=\"keycap\">{hotkey_label}</span> to start recording")
-        }
-        OnboardingStep::DoubleTapTip => format!(
-            "Double-tap <span class=\"keycap\">{hotkey_label}</span> for hands-free recording"
-        ),
-        OnboardingStep::ClickTip => "Click the pill for hands-free recording".to_string(),
-        OnboardingStep::Welcome => "You're all set - enjoy!".to_string(),
-    }
-}
 
 #[cfg(target_os = "macos")]
 fn emit_overlay_permission(title: &str, message: &str, action_label: &str, visible: bool) {

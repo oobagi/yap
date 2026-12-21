@@ -8,7 +8,6 @@
 //!   - Lava lamp gradient background (radial gradient blobs)
 //!   - Spring-physics animated waveform bars
 //!   - Hands-free controls (pause/stop buttons)
-//!   - Onboarding cards with text rendering
 //!   - Error messages with auto-dismiss
 //!   - Hover state with record / settings bar
 //!   - Processing shimmer sweep
@@ -37,7 +36,7 @@ use crate::config::AppearanceMode;
 // Constants
 // ---------------------------------------------------------------------------
 
-/// Canvas large enough for gradient halo + onboarding card + pill.
+/// Canvas large enough for gradient halo + cards + pill.
 ///
 /// The visible pill stays anchored to the bottom of this window. Extra canvas
 /// room prevents the soft Windows-native gradient from being cut off at the
@@ -64,7 +63,6 @@ const TIMER_VISIBLE_AFTER_SECONDS: f64 = 10.0;
 const EXPANDED_PILL_SCALE: f32 = 0.82;
 const IDLE_PILL_SCALE: f32 = 0.5;
 const PROCESSING_SCALE: f32 = 0.8;
-const PRESS_SCALE: f32 = 0.85;
 const AUDIO_BOUNCE_SCALE: f32 = 0.12;
 const FRAME_INTERVAL_MS: u32 = 16;
 const MAX_ANIMATION_DT: f32 = 1.0 / 30.0;
@@ -98,7 +96,7 @@ const TRANSCRIPT_MAX_CARD_W: f32 = 440.0;
 const TRANSCRIPT_PAD_H: f32 = 16.0;
 const TRANSCRIPT_PAD_V: f32 = 10.0;
 /// Distance from the pill center to the card's bottom edge. Matches the
-/// bottom edge of the single-line error/onboarding cards (CARD_GAP_Y - 17).
+/// bottom edge of the single-line error cards (CARD_GAP_Y - 17).
 const TRANSCRIPT_BOTTOM_GAP: f32 = 33.0;
 /// Extra lift while the elapsed-time label is visible so the card clears it.
 const TRANSCRIPT_TIMER_CLEARANCE: f32 = 18.0;
@@ -111,35 +109,6 @@ const TRANSCRIPT_GLYPH_CACHE_MAX: usize = 1024;
 const POSITION_SCALE: [f32; 11] = [
     0.35, 0.45, 0.6, 0.78, 0.92, 1.0, 0.94, 0.8, 0.63, 0.48, 0.38,
 ];
-
-// ---------------------------------------------------------------------------
-// Onboarding step enum (mirrors runtime)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum OnboardingStep {
-    TryIt,
-    DoubleTapTip,
-    ClickTip,
-    Welcome,
-}
-
-impl OnboardingStep {
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s {
-            "tryIt" => Some(Self::TryIt),
-            "doubleTapTip" => Some(Self::DoubleTapTip),
-            "clickTip" => Some(Self::ClickTip),
-            "welcome" => Some(Self::Welcome),
-            _ => None,
-        }
-    }
-
-    /// Whether this step shows "Hold [key] to continue/finish" in the pill.
-    fn shows_hold_prompt(&self) -> bool {
-        matches!(self, Self::Welcome)
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Spring physics
@@ -213,17 +182,12 @@ pub struct OverlayState {
     pub error: Option<String>,
     pub elapsed: f64,
 
-    // Onboarding
-    pub onboarding_step: Option<OnboardingStep>,
     pub hotkey_label: String,
 
     // Config
     pub gradient_enabled: bool,
     pub always_visible: bool,
     pub appearance_mode: AppearanceMode,
-
-    // Pressed state (onboarding key press visual)
-    pub is_pressed: bool,
 
     // Live transcript (streaming local models only; empty = no card)
     pub transcript_committed: String,
@@ -241,12 +205,10 @@ impl Default for OverlayState {
             hovering: false,
             error: None,
             elapsed: 0.0,
-            onboarding_step: None,
             hotkey_label: "fn".into(),
             gradient_enabled: true,
             always_visible: true,
             appearance_mode: AppearanceMode::System,
-            is_pressed: false,
             transcript_committed: String::new(),
             transcript_tentative: String::new(),
         }
@@ -304,22 +266,6 @@ impl OverlayPalette {
             [0, 0, 0, alpha]
         }
     }
-
-    fn key_fill(self) -> [u8; 4] {
-        if self.is_dark {
-            [64, 64, 64, 255]
-        } else {
-            [235, 229, 219, 255]
-        }
-    }
-
-    fn key_border(self) -> [u8; 4] {
-        if self.is_dark {
-            [115, 115, 115, 255]
-        } else {
-            [0, 0, 0, 46]
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -345,7 +291,6 @@ struct AnimState {
     shake_progress: f32,          // 0→1 for no-speech shake
     shake_active: bool,
     prev_mode: String,
-    prev_onboarding_step: Option<OnboardingStep>,
     start_time: Instant,
     last_frame: Instant,
     visible: bool, // Whether overlay should be visible at all
@@ -372,7 +317,6 @@ impl AnimState {
             shake_progress: 0.0,
             shake_active: false,
             prev_mode: "idle".into(),
-            prev_onboarding_step: None,
             start_time: Instant::now(),
             last_frame: Instant::now(),
             visible: true,
@@ -381,9 +325,9 @@ impl AnimState {
 
     /// Update all animations for one frame. dt in seconds.
     fn tick(&mut self, state: &OverlayState, dt: f32) {
-        let is_expanded = state.mode != "idle" || state.onboarding_step.is_some();
+        let is_expanded = state.mode != "idle";
         let is_active = is_expanded;
-        let is_minimized = state.mode == "idle" && state.onboarding_step.is_none();
+        let is_minimized = state.mode == "idle";
 
         // -- Mode transitions --
         if state.mode != self.prev_mode {
@@ -396,22 +340,18 @@ impl AnimState {
                 self.slide_y.set_target(0.0);
                 self.visible = true;
             }
-            if state.mode == "idle" && !state.always_visible && state.onboarding_step.is_none() {
+            if state.mode == "idle" && !state.always_visible {
                 // Slide out
                 self.slide_y.set_target(SLIDE_OFFSET_Y);
             }
             self.prev_mode = state.mode.clone();
         }
 
-        if state.onboarding_step != self.prev_onboarding_step {
-            self.prev_onboarding_step = state.onboarding_step.clone();
-        }
-
         // Visibility
         if state.always_visible || is_active {
             self.slide_y.set_target(0.0);
             self.visible = true;
-        } else if state.mode == "idle" && !state.always_visible && state.onboarding_step.is_none() {
+        } else if state.mode == "idle" && !state.always_visible {
             self.slide_y.set_target(SLIDE_OFFSET_Y);
         }
         if self.slide_y.val() > SLIDE_OFFSET_Y - 1.0 && self.slide_y.is_settled() {
@@ -445,14 +385,12 @@ impl AnimState {
         } else {
             IDLE_PILL_SCALE
         };
-        let press_scale = if state.is_pressed { PRESS_SCALE } else { 1.0 };
         let proc_scale = if state.mode == "processing" {
             PROCESSING_SCALE
         } else {
             1.0
         };
-        self.pill_scale
-            .set_target(base_scale * press_scale * proc_scale);
+        self.pill_scale.set_target(base_scale * proc_scale);
 
         let audio_bounce = if state.mode == "recording" && !state.paused {
             1.0 + state.level.min(1.0).powf(1.5) * AUDIO_BOUNCE_SCALE
@@ -469,8 +407,6 @@ impl AnimState {
             _ => {
                 if state.hovering {
                     0.15
-                } else if state.onboarding_step.is_some() {
-                    0.3
                 } else {
                     0.0
                 }
@@ -752,7 +688,7 @@ pub fn update_state(f: impl FnOnce(&mut OverlayState)) {
             s.transcript_committed.clear();
             s.transcript_tentative.clear();
         }
-        if s.mode != "idle" || s.onboarding_step.is_some() {
+        if s.mode != "idle" {
             s.hovering = false;
         }
     }
@@ -919,7 +855,7 @@ fn handle_global_mouse_move(point: POINT) {
         .get()
         .map(|state| {
             let state = state.lock().unwrap();
-            state.mode == "idle" && state.onboarding_step.is_none()
+            state.mode == "idle"
         })
         .unwrap_or(false);
 
@@ -1106,7 +1042,6 @@ unsafe extern "system" fn wnd_proc(
                     let mouse_y = get_y_lparam(lparam) as f32;
                     if set_hovering(
                         state.mode == "idle"
-                            && state.onboarding_step.is_none()
                             && hit_test_overlay(mouse_x, mouse_y, &state, &ctx.anim),
                     ) {
                         let _ = PostMessageW(hwnd, WM_YAP_UPDATE, WPARAM(0), LPARAM(0));
@@ -1247,9 +1182,7 @@ fn hit_target_from_current_geometry(point: POINT) -> Option<HitTarget> {
     let state = STATE
         .get()
         .and_then(|state| state.lock().ok().map(|guard| guard.clone()))?;
-    if state.mode == "processing"
-        || (state.mode == "idle" && state.onboarding_step.is_none() && !state.always_visible)
-    {
+    if state.mode == "processing" || (state.mode == "idle" && !state.always_visible) {
         return None;
     }
 
@@ -1304,7 +1237,7 @@ fn hit_target_from_current_geometry(point: POINT) -> Option<HitTarget> {
 
 /// The idle pill opens into a record / settings bar while hovered.
 fn shows_hover_controls(state: &OverlayState) -> bool {
-    state.hovering && state.mode == "idle" && state.onboarding_step.is_none()
+    state.hovering && state.mode == "idle"
 }
 
 fn distance(x: f32, y: f32, cx: f32, cy: f32) -> f32 {
@@ -1327,7 +1260,7 @@ fn overlay_geometry(state: &OverlayState, anim: Option<&AnimState>) -> OverlayGe
     let cx = CANVAS_W as f32 / 2.0;
     let slide_y = anim.map(|a| a.slide_y.val()).unwrap_or(0.0);
     let stack_y = anim.map(|a| a.stack_y.val()).unwrap_or_else(|| {
-        let is_expanded = state.mode != "idle" || state.onboarding_step.is_some();
+        let is_expanded = state.mode != "idle";
         if is_expanded {
             ACTIVE_STACK_OFFSET_Y
         } else {
@@ -1335,7 +1268,7 @@ fn overlay_geometry(state: &OverlayState, anim: Option<&AnimState>) -> OverlayGe
         }
     });
     let pill_scale = anim.map(|a| a.pill_scale.val()).unwrap_or_else(|| {
-        let is_expanded = state.mode != "idle" || state.onboarding_step.is_some();
+        let is_expanded = state.mode != "idle";
         if is_expanded || shows_hover_controls(state) {
             EXPANDED_PILL_SCALE
         } else {
@@ -1357,7 +1290,7 @@ fn overlay_geometry(state: &OverlayState, anim: Option<&AnimState>) -> OverlayGe
             4.0 * (p * std::f32::consts::PI * 6.0).sin() * (1.0 - p)
         })
         .unwrap_or(0.0);
-    let is_expanded = state.mode != "idle" || state.onboarding_step.is_some();
+    let is_expanded = state.mode != "idle";
     let content_w = anim
         .map(|a| a.content_width.val())
         .unwrap_or_else(|| pill_content_width(state, None));
@@ -1404,40 +1337,11 @@ fn pill_content_width(state: &OverlayState, font: Option<&FontRenderer>) -> f32 
         || shows_hover_controls(state)
     {
         HANDS_FREE_CONTENT_W
-    } else if state.mode != "idle" || state.onboarding_step.is_some() {
-        if let Some(ref step) = state.onboarding_step {
-            if step.shows_hold_prompt() && (state.mode == "idle" || state.mode == "noSpeech") {
-                if let Some(fr) = font {
-                    let suffix = if state.onboarding_step.as_ref() == Some(&OnboardingStep::Welcome)
-                    {
-                        "to finish"
-                    } else {
-                        "to continue"
-                    };
-                    fr.measure("Hold ", 12.0)
-                        + fr.measure(&state.hotkey_label, 12.0)
-                        + 20.0
-                        + 6.0
-                        + fr.measure(suffix, 12.0)
-                        + 24.0
-                } else {
-                    hold_prompt_fallback_width(&state.hotkey_label)
-                }
-            } else {
-                STANDARD_CONTENT_W
-            }
-        } else {
-            STANDARD_CONTENT_W
-        }
+    } else if state.mode != "idle" {
+        STANDARD_CONTENT_W
     } else {
         IDLE_CONTENT_W
     }
-}
-
-fn hold_prompt_fallback_width(hotkey_label: &str) -> f32 {
-    let key_w = hotkey_label.chars().count() as f32 * 7.0 + 20.0;
-    let suffix_w = 68.0;
-    28.0 + key_w + 6.0 + suffix_w + 24.0
 }
 
 fn hit_test_overlay(x: f32, y: f32, state: &OverlayState, anim: &AnimState) -> bool {
@@ -1532,23 +1436,7 @@ fn render_frame(hwnd: HWND, anim: &mut AnimState, font: &Option<FontRenderer>) {
         render_gradient(&mut pixmap, anim, cx, pill_cy);
     }
 
-    // -- Onboarding card (above pill) --
-    let is_expanded = state.mode != "idle" || state.onboarding_step.is_some();
-    if let Some(ref step) = state.onboarding_step {
-        if state.mode == "idle" || state.mode == "noSpeech" {
-            if let Some(ref fr) = font {
-                render_onboarding_card(
-                    &mut pixmap,
-                    fr,
-                    step,
-                    &state.hotkey_label,
-                    cx,
-                    pill_cy - CARD_GAP_Y,
-                    &palette,
-                );
-            }
-        }
-    }
+    let is_expanded = state.mode != "idle";
 
     // -- Live transcript card (above pill, above the timer while it shows) --
     if let Some(ref fr) = font {
@@ -1566,7 +1454,7 @@ fn render_frame(hwnd: HWND, anim: &mut AnimState, font: &Option<FontRenderer>) {
         );
     }
 
-    // -- Error card (above pill, matching onboarding/transient prompt cards) --
+    // -- Error card (above pill) --
     if state.mode == "error" {
         if let Some(ref msg) = state.error {
             if let Some(ref fr) = font {
@@ -1628,46 +1516,6 @@ fn render_frame(hwnd: HWND, anim: &mut AnimState, font: &Option<FontRenderer>) {
     // -- Pill content --
     let pill_content_cx = geom.content_cx;
 
-    if let Some(ref step) = state.onboarding_step {
-        if step.shows_hold_prompt() && (state.mode == "idle" || state.mode == "noSpeech") {
-            // "Hold [key] to continue/finish" inside pill
-            if let Some(ref fr) = font {
-                let suffix = if *step == OnboardingStep::Welcome {
-                    "to finish"
-                } else {
-                    "to continue"
-                };
-                let font_size = 12.0 * pill_scale;
-                let gap = 6.0 * pill_scale;
-                let hold_w = fr.measure("Hold ", font_size);
-                let key_w = fr.measure(&state.hotkey_label, font_size) + 20.0 * pill_scale;
-                let suffix_w = fr.measure(suffix, font_size);
-                let total_w = hold_w + key_w + gap + suffix_w;
-                let start_x = pill_content_cx - total_w / 2.0;
-
-                let text_y = pill_cy + 4.0 * pill_scale;
-                let color = palette.text(200);
-                let mut x = start_x;
-                x += fr.render(&mut pixmap, "Hold ", x, text_y, font_size, color);
-                // Draw keycap
-                render_keycap(
-                    &mut pixmap,
-                    font,
-                    &state.hotkey_label,
-                    x,
-                    pill_cy,
-                    font_size,
-                    &palette,
-                );
-                x += key_w + gap;
-                fr.render(&mut pixmap, suffix, x, text_y, font_size, color);
-            }
-        } else if state.mode == "idle" || state.mode == "noSpeech" {
-            // Flat bars for onboarding idle
-            render_flat_bars(&mut pixmap, pill_content_cx, pill_cy, pill_scale, &palette);
-        }
-    }
-
     match state.mode.as_str() {
         "recording" | "processing" => {
             let controls_progress = hands_free_visual_progress(&state, &geom);
@@ -1707,15 +1555,11 @@ fn render_frame(hwnd: HWND, anim: &mut AnimState, font: &Option<FontRenderer>) {
             render_flat_bars(&mut pixmap, pill_content_cx, pill_cy, pill_scale, &palette);
         }
         "noSpeech" => {
-            if state.onboarding_step.is_none()
-                || !state.onboarding_step.as_ref().unwrap().shows_hold_prompt()
-            {
-                render_flat_bars(&mut pixmap, pill_content_cx, pill_cy, pill_scale, &palette);
-            }
+            render_flat_bars(&mut pixmap, pill_content_cx, pill_cy, pill_scale, &palette);
         }
         "idle" => {
             // Record / settings bar while the minimized pill is hovered.
-            if geom.hover_progress > 0.01 && state.onboarding_step.is_none() {
+            if geom.hover_progress > 0.01 {
                 render_hover_controls(
                     &mut pixmap,
                     pill_content_cx,
@@ -2299,126 +2143,6 @@ fn render_error_card(
     );
 }
 
-fn render_onboarding_card(
-    pixmap: &mut tiny_skia::Pixmap,
-    font: &FontRenderer,
-    step: &OnboardingStep,
-    hotkey_label: &str,
-    cx: f32,
-    cy: f32,
-    palette: &OverlayPalette,
-) {
-    let text = onboarding_card_text(step, hotkey_label);
-    let font_size = 14.0;
-    let text_w = font.measure(&text, font_size);
-    let pad_h = 16.0;
-    let pad_v = 10.0;
-    let card_w = text_w + pad_h * 2.0;
-    let card_h = font_size + pad_v * 2.0;
-    let card_r = card_h / 2.0;
-
-    let card_x = cx - card_w / 2.0;
-    let card_y = cy - card_h / 2.0;
-
-    // Card background
-    let card_path = rounded_rect(card_x, card_y, card_w, card_h, card_r);
-    let mut bg_paint = tiny_skia::Paint::default();
-    bg_paint.set_color(color_from_rgba8(palette.pill_fill(true)));
-    bg_paint.anti_alias = true;
-    pixmap.fill_path(
-        &card_path,
-        &bg_paint,
-        tiny_skia::FillRule::Winding,
-        Default::default(),
-        None,
-    );
-
-    // Card border
-    let mut border_paint = tiny_skia::Paint::default();
-    border_paint.set_color(color_from_rgba8(palette.border(true)));
-    border_paint.anti_alias = true;
-    let stroke = tiny_skia::Stroke {
-        width: 1.0,
-        ..Default::default()
-    };
-    pixmap.stroke_path(&card_path, &border_paint, &stroke, Default::default(), None);
-
-    // Card text
-    font.render_centered(
-        pixmap,
-        &text,
-        cx,
-        cy + font_size * 0.35,
-        font_size,
-        palette.text(230),
-    );
-}
-
-fn render_keycap(
-    pixmap: &mut tiny_skia::Pixmap,
-    font: &Option<FontRenderer>,
-    label: &str,
-    x: f32,
-    cy: f32,
-    font_size: f32,
-    palette: &OverlayPalette,
-) {
-    let fr = match font {
-        Some(f) => f,
-        None => return,
-    };
-    let text_w = fr.measure(label, font_size);
-    let ui_scale = (font_size / 12.0).max(0.5);
-    let pad = 10.0 * ui_scale;
-    let kw = text_w + pad * 2.0;
-    let kh = font_size + 10.0 * ui_scale;
-    let ky = cy - kh / 2.0;
-
-    // Keycap background
-    let key_path = rounded_rect(x, ky, kw, kh, 5.0 * ui_scale);
-    let mut bg = tiny_skia::Paint::default();
-    bg.set_color(color_from_rgba8(palette.key_fill()));
-    bg.anti_alias = true;
-    pixmap.fill_path(
-        &key_path,
-        &bg,
-        tiny_skia::FillRule::Winding,
-        Default::default(),
-        None,
-    );
-
-    // Keycap border
-    let mut border = tiny_skia::Paint::default();
-    border.set_color(color_from_rgba8(palette.key_border()));
-    border.anti_alias = true;
-    let stroke = tiny_skia::Stroke {
-        width: 1.0,
-        ..Default::default()
-    };
-    pixmap.stroke_path(&key_path, &border, &stroke, Default::default(), None);
-
-    // Keycap text
-    fr.render_centered(
-        pixmap,
-        label,
-        x + kw / 2.0,
-        cy + font_size * 0.35,
-        font_size,
-        palette.text(255),
-    );
-}
-
-fn onboarding_card_text(step: &OnboardingStep, hotkey_label: &str) -> String {
-    match step {
-        OnboardingStep::TryIt => format!("Hold {} to start recording", hotkey_label),
-        OnboardingStep::DoubleTapTip => {
-            format!("Double-tap {} for hands-free recording", hotkey_label)
-        }
-        OnboardingStep::ClickTip => "Click the pill for hands-free recording".to_string(),
-        OnboardingStep::Welcome => "You're all set \u{2014} enjoy!".to_string(),
-    }
-}
-
 fn format_elapsed(seconds: f64) -> String {
     let s = seconds as u64;
     format!("{}:{:02}", s / 60, s % 60)
@@ -2786,7 +2510,7 @@ fn render_transcript_card(
     let card_h = (text_h + TRANSCRIPT_PAD_V * 2.0) * scale;
     let card_x = cx - card_w / 2.0;
     let card_y = bottom - card_h;
-    // Single-line height is a capsule, like the error/onboarding cards.
+    // Single-line height is a capsule, like the error cards.
     let radius = (TRANSCRIPT_FONT_SIZE / 2.0 + TRANSCRIPT_PAD_V) * scale;
 
     let card_path = rounded_rect(card_x, card_y, card_w, card_h, radius);

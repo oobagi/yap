@@ -23,13 +23,8 @@ struct IPCMessage: Decodable {
     let actionLabel: String?
     let visible: Bool?
 
-    // onboarding
-    let step: String?
     let text: String?
     let hotkeyLabel: String?
-
-    // onboardingPress
-    let pressed: Bool?
 
     // config
     let gradientEnabled: Bool?

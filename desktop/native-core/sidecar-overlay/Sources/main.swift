@@ -60,16 +60,6 @@ DispatchQueue.global(qos: .userInteractive).async {
                     visible: msg.visible ?? false
                 )
 
-            case "onboarding":
-                panel.applyOnboarding(
-                    step: msg.step,
-                    text: msg.text,
-                    hotkeyLabel: msg.hotkeyLabel
-                )
-
-            case "onboardingPress":
-                panel.applyOnboardingPress(msg.pressed ?? false)
-
             case "config":
                 panel.applyConfig(
                     gradientEnabled: msg.gradientEnabled,
