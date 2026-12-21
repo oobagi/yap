@@ -132,6 +132,16 @@ body {
   text-align: center;
 }
 
+.setup-sub {
+  max-width: 380px;
+  margin: -6px 0 0;
+  color: var(--settings-text-muted);
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+  text-wrap: balance;
+}
+
 .setup-icon {
   width: 112px;
   height: 112px;
@@ -151,6 +161,73 @@ body {
   font-size: 15px;
   line-height: 1.45;
   text-wrap: balance;
+}
+
+/* Welcome: what setup covers, one row per step. */
+.setup-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.setup-overview li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Cleanup: one before and after, so the step shows what it does. */
+.setup-example {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius-surface);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.setup-example-row {
+  display: flex;
+  gap: 12px;
+}
+
+.setup-example-tag {
+  flex: none;
+  width: 64px;
+  color: var(--settings-text-muted);
+  font-weight: 600;
+}
+
+.setup-example-said {
+  color: var(--settings-text-muted);
+}
+
+.setup-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: var(--settings-radius-button);
+  background: var(--settings-primary-soft);
+  color: var(--settings-primary-text);
+  font-size: 11px;
+  font-weight: 650;
+  vertical-align: 1px;
+}
+
+.setup-hint {
+  margin: 10px 0 0;
+  color: var(--settings-text-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 
 /* A grouped list: choices and rows share one rounded surface. */
@@ -516,7 +593,7 @@ button.setup-select:hover {
 }
 
 .setup-try-box {
-  min-height: 150px;
+  min-height: 120px;
   padding: 14px 16px;
   border: 1px solid var(--settings-border);
   border-radius: var(--settings-radius-surface);
@@ -534,6 +611,53 @@ button.setup-select:hover {
 .setup-try-box:focus,
 .setup-try-box.filled {
   border-color: var(--settings-primary-border);
+}
+
+/* Try it: the other ways to record, as short labeled lines. */
+.setup-tips {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.setup-tips li {
+  display: flex;
+  gap: 12px;
+}
+
+.setup-tip-label {
+  flex: none;
+  width: 76px;
+  font-weight: 650;
+}
+
+.setup-tip-text {
+  color: var(--settings-text-muted);
+}
+
+.setup-tip-keys {
+  display: inline-flex;
+  gap: 3px;
+  width: auto;
+  min-height: 0;
+  margin: 0 2px;
+  vertical-align: middle;
+}
+
+.setup-tip-keys .keycap-plus {
+  font-size: 11px;
+}
+
+.setup-tip-keys .keycap {
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
 }
 
 /* The step's one action sits right under its content. */
