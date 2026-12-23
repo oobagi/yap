@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { fade, fly } from 'svelte/transition';
   import LocalModelPicker from '../settings/LocalModelPicker.svelte';
   import {
     catalogFromResponse,
@@ -62,6 +64,7 @@
 
   let config = $state<AppConfig | null>(null);
   let step = $state<Step>(restoredStep());
+  let direction = $state(1);
   let saving = $state(false);
   let saveError = $state('');
   let showKey = $state(false);
@@ -267,9 +270,15 @@
   }
 
   function go(target: Step) {
+    direction = steps.indexOf(target) < stepIndex ? -1 : 1;
     step = target;
     showKey = false;
     localStorage.setItem(STEP_KEY, target);
+  }
+
+  // Continue brings the next page in from the right, Back from the left.
+  function pageShift(distance: number) {
+    return prefersReducedMotion.current ? 0 : distance * direction;
   }
 
   function finish() {
@@ -442,7 +451,7 @@
         <label class="segment-option">
           <input
             type="radio"
-            name="cloud-service"
+            name="cloud-service-{step}"
             value={choice.value}
             checked={provider === choice.value}
             onchange={() => setProvider(choice.value)}
@@ -499,173 +508,180 @@
     </ol>
   </header>
 
-  <main class="setup-body" class:centered={step === 'welcome'}>
+  <main class="setup-body">
     {#key step}
-      <section class="setup-step">
-        {#if step === 'welcome'}
-          <img class="setup-icon" src="./favicon.png" alt="" />
-          <h1>Welcome to Yap</h1>
-          <p class="setup-lead">Hold a key, talk, and your words land wherever you type.</p>
-        {:else if step === 'permissions'}
-          {@render head('shield', 'Allow access', 'So Yap can hear you and type for you.')}
-          <div class="setup-list">
-            <div class="setup-row">
-              <span class="setup-option-icon">{@render icon('mic')}</span>
-              <span class="setup-row-text">
-                <span class="setup-row-label">Microphone</span>
-                <span class="setup-row-detail">Hears you while you talk</span>
-              </span>
-              {#if permissions?.microphone === 'granted'}
-                <span class="setup-ok">{@render check()} Allowed</span>
-              {:else}
-                <button class="btn" type="button" onclick={requestMicrophone}>
-                  {permissions?.microphone === 'denied' || permissions?.microphone === 'restricted' ? 'Open Settings' : 'Allow'}
-                </button>
-              {/if}
-            </div>
-            <div class="setup-row">
-              <span class="setup-option-icon">{@render icon('access')}</span>
-              <span class="setup-row-text">
-                <span class="setup-row-label">Accessibility</span>
-                <span class="setup-row-detail">Types into your apps. Yap restarts after.</span>
-              </span>
-              {#if permissions?.accessibility}
-                <span class="setup-ok">{@render check()} Allowed</span>
-              {:else}
-                <button class="btn" type="button" onclick={requestAccessibility}>Allow</button>
-              {/if}
-            </div>
-          </div>
-        {:else if step === 'speech'}
-          {@render head('mic', 'Speech to text', 'Turns your voice into text.')}
-          <div class="setup-list" role="radiogroup" aria-label="Speech to text">
-            <div class="setup-choice" class:selected={speechChoice === 'local'}>
-              {@render option(speechChoice === 'local', 'laptop', 'On this computer', 'Free, private, and offline', () => (speechChoice = 'local'), 'Recommended')}
-              {#if speechChoice === 'local'}
-                <div class="setup-panel">
-                  {#if !catalog}
-                    <div class="setup-muted">Loading models…</div>
-                  {:else if chosenModel}
-                    <div class="setup-model">
-                      <button type="button" class="setup-select" aria-expanded={showAllModels} onclick={() => (showAllModels = !showAllModels)}>
-                        <span class="setup-select-name">{chosenModel.name}</span>
-                        <span class="setup-select-meta">{formatModelSize(modelFileSize(chosenModel))}</span>
-                        <svg class="setup-select-chevron" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-                          <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                        </svg>
-                      </button>
-                      {#if chosenInstalled}
-                        <span class="setup-ok">{@render check()} Ready</span>
-                      {:else if download && download.id === chosenModel.id}
-                        <button class="btn" type="button" onclick={cancelModelDownload}>Cancel</button>
-                      {:else}
-                        <button class="btn btn-primary" type="button" disabled={!!download} onclick={() => chosenModel && downloadModel(chosenModel)}>Download</button>
-                      {/if}
-                    </div>
-                    {#if download && download.id === chosenModel.id}
-                      {@render progress(percentOf(download), download.status === 'verifying' ? 'Verifying' : 'Downloading')}
-                    {/if}
-                    {#if downloadError}<div class="setup-error">{downloadError}</div>{/if}
-                    {#if showAllModels}
-                      <div class="setup-picker">
-                        <LocalModelPicker bind:model={txModel} speechLocale={navigator.language} nativeRuntime compact />
-                      </div>
-                    {/if}
-                  {/if}
-                </div>
-              {/if}
-            </div>
-            {#if isMac}
-              <div class="setup-choice" class:selected={speechChoice === 'apple'}>
-                {@render option(speechChoice === 'apple', 'apple', 'Apple speech', 'Built into macOS 26', () => (speechChoice = 'apple'))}
+      <section
+        class="setup-page"
+        class:centered={step === 'welcome'}
+        in:fly={{ x: pageShift(32), duration: 240, delay: 80 }}
+        out:fly={{ x: pageShift(-32), duration: 140 }}
+      >
+        <div class="setup-step">
+          {#if step === 'welcome'}
+            <img class="setup-icon" src="./favicon.png" alt="" />
+            <h1>Welcome to Yap</h1>
+            <p class="setup-lead">Hold a key, talk, and your words land wherever you type.</p>
+          {:else if step === 'permissions'}
+            {@render head('shield', 'Allow access', 'So Yap can hear you and type for you.')}
+            <div class="setup-list">
+              <div class="setup-row">
+                <span class="setup-option-icon">{@render icon('mic')}</span>
+                <span class="setup-row-text">
+                  <span class="setup-row-label">Microphone</span>
+                  <span class="setup-row-detail">Hears you while you talk</span>
+                </span>
+                {#if permissions?.microphone === 'granted'}
+                  <span class="setup-ok">{@render check()} Allowed</span>
+                {:else}
+                  <button class="btn" type="button" onclick={requestMicrophone}>
+                    {permissions?.microphone === 'denied' || permissions?.microphone === 'restricted' ? 'Open Settings' : 'Allow'}
+                  </button>
+                {/if}
               </div>
-            {/if}
-            <div class="setup-choice" class:selected={speechChoice === 'cloud'}>
-              {@render option(speechChoice === 'cloud', 'cloud', 'Cloud service', 'Needs an API key', () => (speechChoice = 'cloud'))}
-              {#if speechChoice === 'cloud'}
-                <div class="setup-panel">
-                  {@render cloudFields(speechClouds, speechCloud, (value) => (speechCloud = value), speechKey, (value) => (speechKey = value), false)}
-                </div>
-              {/if}
+              <div class="setup-row">
+                <span class="setup-option-icon">{@render icon('access')}</span>
+                <span class="setup-row-text">
+                  <span class="setup-row-label">Accessibility</span>
+                  <span class="setup-row-detail">Types into your apps. Yap restarts after.</span>
+                </span>
+                {#if permissions?.accessibility}
+                  <span class="setup-ok">{@render check()} Allowed</span>
+                {:else}
+                  <button class="btn" type="button" onclick={requestAccessibility}>Allow</button>
+                {/if}
+              </div>
             </div>
-          </div>
-        {:else if step === 'cleanup'}
-          {@render head('pen', 'Cleanup', 'Fixes punctuation and removes filler words like “um.”')}
-          <div class="setup-list" role="radiogroup" aria-label="Cleanup">
-            <div class="setup-choice" class:selected={cleanupChoice === 'ollama'}>
-              {@render option(cleanupChoice === 'ollama', 'laptop', 'On this computer', 'Free and private, using Ollama', () => (cleanupChoice = 'ollama'), 'Recommended')}
-              {#if cleanupChoice === 'ollama'}
-                <div class="setup-panel">
-                  <div class="setup-model">
-                    <div class="setup-select static">
-                      <span class="setup-select-name">{FORMATTER_LABEL}</span>
-                      <span class="setup-select-meta">{ollama && !ollama.serviceAvailable ? 'Needs Ollama' : '4 GB'}</span>
-                    </div>
-                    {#if !ollama}
-                      <span class="setup-muted">Checking…</span>
-                    {:else if !ollama.serviceAvailable}
-                      <button class="btn btn-primary" type="button" onclick={() => openExternal('https://ollama.com/download')}>Get Ollama</button>
-                    {:else if formatterInstalled}
-                      <span class="setup-ok">{@render check()} Ready</span>
-                    {:else if !ollamaPull}
-                      <button class="btn btn-primary" type="button" onclick={pullFormatter}>Download</button>
+          {:else if step === 'speech'}
+            {@render head('mic', 'Speech to text', 'Turns your voice into text.')}
+            <div class="setup-list" role="radiogroup" aria-label="Speech to text">
+              <div class="setup-choice" class:selected={speechChoice === 'local'}>
+                {@render option(speechChoice === 'local', 'laptop', 'On this computer', 'Free, private, and offline', () => (speechChoice = 'local'), 'Recommended')}
+                {#if speechChoice === 'local'}
+                  <div class="setup-panel" in:fade={{ duration: 160 }}>
+                    {#if !catalog}
+                      <div class="setup-muted">Loading models…</div>
+                    {:else if chosenModel}
+                      <div class="setup-model">
+                        <button type="button" class="setup-select" aria-expanded={showAllModels} onclick={() => (showAllModels = !showAllModels)}>
+                          <span class="setup-select-name">{chosenModel.name}</span>
+                          <span class="setup-select-meta">{formatModelSize(modelFileSize(chosenModel))}</span>
+                          <svg class="setup-select-chevron" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                          </svg>
+                        </button>
+                        {#if chosenInstalled}
+                          <span class="setup-ok">{@render check()} Ready</span>
+                        {:else if download && download.id === chosenModel.id}
+                          <button class="btn" type="button" onclick={cancelModelDownload}>Cancel</button>
+                        {:else}
+                          <button class="btn btn-primary" type="button" disabled={!!download} onclick={() => chosenModel && downloadModel(chosenModel)}>Download</button>
+                        {/if}
+                      </div>
+                      {#if download && download.id === chosenModel.id}
+                        {@render progress(percentOf(download), download.status === 'verifying' ? 'Verifying' : 'Downloading')}
+                      {/if}
+                      {#if downloadError}<div class="setup-error">{downloadError}</div>{/if}
+                      {#if showAllModels}
+                        <div class="setup-picker">
+                          <LocalModelPicker bind:model={txModel} speechLocale={navigator.language} nativeRuntime compact />
+                        </div>
+                      {/if}
                     {/if}
                   </div>
-                  {#if ollamaPull}
-                    {@render progress(percentOf(ollamaPull), 'Downloading')}
-                  {/if}
-                  {#if ollamaError}<div class="setup-error">{ollamaError}</div>{/if}
-                </div>
-              {/if}
-            </div>
-            {#if isMac}
-              <div class="setup-choice" class:selected={cleanupChoice === 'apple'}>
-                {@render option(cleanupChoice === 'apple', 'apple', 'Apple Intelligence', 'Built into macOS', () => (cleanupChoice = 'apple'))}
+                {/if}
               </div>
-            {/if}
-            <div class="setup-choice" class:selected={cleanupChoice === 'cloud'}>
-              {@render option(cleanupChoice === 'cloud', 'cloud', 'Cloud service', 'Needs an API key', () => (cleanupChoice = 'cloud'))}
-              {#if cleanupChoice === 'cloud'}
-                <div class="setup-panel">
-                  {@render cloudFields(cleanupClouds, cleanupCloud, (value) => (cleanupCloud = value), cleanupKey, (value) => (cleanupKey = value), usesSpeechKey)}
+              {#if isMac}
+                <div class="setup-choice" class:selected={speechChoice === 'apple'}>
+                  {@render option(speechChoice === 'apple', 'apple', 'Apple speech', 'Built into macOS 26', () => (speechChoice = 'apple'))}
                 </div>
               {/if}
+              <div class="setup-choice" class:selected={speechChoice === 'cloud'}>
+                {@render option(speechChoice === 'cloud', 'cloud', 'Cloud service', 'Needs an API key', () => (speechChoice = 'cloud'))}
+                {#if speechChoice === 'cloud'}
+                  <div class="setup-panel" in:fade={{ duration: 160 }}>
+                    {@render cloudFields(speechClouds, speechCloud, (value) => (speechCloud = value), speechKey, (value) => (speechKey = value), false)}
+                  </div>
+                {/if}
+              </div>
             </div>
-            <div class="setup-choice" class:selected={cleanupChoice === 'off'}>
-              {@render option(cleanupChoice === 'off', 'off', 'Off', 'Pastes exactly what you said', () => (cleanupChoice = 'off'))}
+          {:else if step === 'cleanup'}
+            {@render head('pen', 'Cleanup', 'Fixes punctuation and removes filler words like “um.”')}
+            <div class="setup-list" role="radiogroup" aria-label="Cleanup">
+              <div class="setup-choice" class:selected={cleanupChoice === 'ollama'}>
+                {@render option(cleanupChoice === 'ollama', 'laptop', 'On this computer', 'Free and private, using Ollama', () => (cleanupChoice = 'ollama'), 'Recommended')}
+                {#if cleanupChoice === 'ollama'}
+                  <div class="setup-panel" in:fade={{ duration: 160 }}>
+                    <div class="setup-model">
+                      <div class="setup-select static">
+                        <span class="setup-select-name">{FORMATTER_LABEL}</span>
+                        <span class="setup-select-meta">{ollama && !ollama.serviceAvailable ? 'Needs Ollama' : '4 GB'}</span>
+                      </div>
+                      {#if !ollama}
+                        <span class="setup-muted">Checking…</span>
+                      {:else if !ollama.serviceAvailable}
+                        <button class="btn btn-primary" type="button" onclick={() => openExternal('https://ollama.com/download')}>Get Ollama</button>
+                      {:else if formatterInstalled}
+                        <span class="setup-ok">{@render check()} Ready</span>
+                      {:else if !ollamaPull}
+                        <button class="btn btn-primary" type="button" onclick={pullFormatter}>Download</button>
+                      {/if}
+                    </div>
+                    {#if ollamaPull}
+                      {@render progress(percentOf(ollamaPull), 'Downloading')}
+                    {/if}
+                    {#if ollamaError}<div class="setup-error">{ollamaError}</div>{/if}
+                  </div>
+                {/if}
+              </div>
+              {#if isMac}
+                <div class="setup-choice" class:selected={cleanupChoice === 'apple'}>
+                  {@render option(cleanupChoice === 'apple', 'apple', 'Apple Intelligence', 'Built into macOS', () => (cleanupChoice = 'apple'))}
+                </div>
+              {/if}
+              <div class="setup-choice" class:selected={cleanupChoice === 'cloud'}>
+                {@render option(cleanupChoice === 'cloud', 'cloud', 'Cloud service', 'Needs an API key', () => (cleanupChoice = 'cloud'))}
+                {#if cleanupChoice === 'cloud'}
+                  <div class="setup-panel" in:fade={{ duration: 160 }}>
+                    {@render cloudFields(cleanupClouds, cleanupCloud, (value) => (cleanupCloud = value), cleanupKey, (value) => (cleanupKey = value), usesSpeechKey)}
+                  </div>
+                {/if}
+              </div>
+              <div class="setup-choice" class:selected={cleanupChoice === 'off'}>
+                {@render option(cleanupChoice === 'off', 'off', 'Off', 'Pastes exactly what you said', () => (cleanupChoice = 'off'))}
+              </div>
             </div>
-          </div>
-        {:else if step === 'try'}
-          {@render head('keyboard', 'Try it')}
-          <div class="keycap-stack setup-keys">
-            <span class="setup-try-word">Hold</span>
-            {@render keys()}
-            <span class="setup-try-word">and talk</span>
-          </div>
-          <textarea
-            bind:this={tryInput}
-            bind:value={tryText}
-            class="setup-try-box"
-            class:filled={tryText.trim().length > 0}
-            placeholder="Your words show up here"
-            rows="4"
-          ></textarea>
-          <p class="setup-tip">Double-tap <span class="keycap-stack setup-tip-keys">{@render keys()}</span> for hands-free, or click the pill.</p>
-        {/if}
-
-        <div class="setup-cta">
-          <div class="setup-cta-row">
-            {#if stepIndex > 0}
-              <button class="btn setup-button back" type="button" onclick={back}>Back</button>
-            {/if}
-            <button class="btn btn-primary setup-button" type="button" disabled={!canContinue || saving} onclick={next}>
-              {step === 'welcome' ? 'Get started' : step === 'try' ? 'Done' : 'Continue'}
-            </button>
-          </div>
-          {#if step === 'cleanup' && cleanupChoice !== 'off' && !canContinue}
-            <button class="setup-link muted" type="button" onclick={() => { cleanupChoice = 'off'; void next(); }}>Skip for now</button>
+          {:else if step === 'try'}
+            {@render head('keyboard', 'Try it')}
+            <div class="keycap-stack setup-keys">
+              <span class="setup-try-word">Hold</span>
+              {@render keys()}
+              <span class="setup-try-word">and talk</span>
+            </div>
+            <textarea
+              bind:this={tryInput}
+              bind:value={tryText}
+              class="setup-try-box"
+              class:filled={tryText.trim().length > 0}
+              placeholder="Your words show up here"
+              rows="4"
+            ></textarea>
+            <p class="setup-tip">Double-tap <span class="keycap-stack setup-tip-keys">{@render keys()}</span> for hands-free, or click the pill.</p>
           {/if}
-          {#if saveError}<div class="setup-error">{saveError}</div>{/if}
+
+          <div class="setup-cta">
+            <div class="setup-cta-row">
+              {#if stepIndex > 0}
+                <button class="btn setup-button back" type="button" onclick={back}>Back</button>
+              {/if}
+              <button class="btn btn-primary setup-button" type="button" disabled={!canContinue || saving} onclick={next}>
+                {step === 'welcome' ? 'Get started' : step === 'try' ? 'Done' : 'Continue'}
+              </button>
+            </div>
+            {#if step === 'cleanup' && cleanupChoice !== 'off' && !canContinue}
+              <button class="setup-link muted" type="button" onclick={() => { cleanupChoice = 'off'; void next(); }}>Skip for now</button>
+            {/if}
+            {#if saveError}<div class="setup-error">{saveError}</div>{/if}
+          </div>
         </div>
       </section>
     {/key}
