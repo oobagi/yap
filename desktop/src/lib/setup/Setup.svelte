@@ -95,15 +95,13 @@
   let tryText = $state('');
   let tryInput = $state<HTMLTextAreaElement | null>(null);
 
-  // The pill. Setup opens out of it, and tucks back in while a model downloads
-  // or another app is in front.
+  // The pill. Setup opens out of it, and tucks back in while another app is in front.
   let pill = $state<ReturnType<typeof SetupPill> | null>(null);
   let entrance = $state<'away' | 'idle' | 'pill' | null>('away');
   let tucked = $state(false);
   let downloaded = $state(false);
   let leaving = $state(false);
   let realPill = $state(false);
-  let focused = true;
   let askingForMicrophone = false;
 
   let stepIndex = $derived(steps.indexOf(step));
@@ -217,13 +215,11 @@
   async function downloadModel(model: CatalogModel) {
     downloadError = '';
     download = { id: model.id, status: 'started', total: modelFileSize(model) };
-    tuck();
     try {
       await invokeRuntime('models.local.download', { id: model.id });
     } catch (error) {
       download = null;
       downloadError = errorMessage(error);
-      open();
     }
   }
 
@@ -235,13 +231,11 @@
   async function pullFormatter() {
     ollamaError = '';
     ollamaPull = { id: FORMATTER_MODEL, model: FORMATTER_MODEL, status: 'started' };
-    tuck();
     try {
       await invokeRuntime('models.ollama.pull', { id: FORMATTER_MODEL });
     } catch (error) {
       ollamaPull = null;
       ollamaError = errorMessage(error);
-      open();
     }
   }
 
@@ -301,16 +295,14 @@
     downloaded = false;
   }
 
-  /** A finished download opens setup again, unless the user is off in another app. */
+  /** Tells someone off in another app that the model is ready. */
   function downloadDone() {
     if (!tucked) return;
     downloaded = true;
     pill?.hop();
-    if (focused) setTimeout(open, 700);
   }
 
   function onFocusChanged(now: boolean) {
-    focused = now;
     if (now) open();
     // The first look plays out, and the last step stays up: that's where the words land.
     else if (!entrance && step !== 'try' && !askingForMicrophone) tuck();
@@ -408,7 +400,6 @@
     } else if (payload.status === 'error') {
       download = null;
       downloadError = payload.error || 'The download failed. Try again.';
-      if (focused) open();
     } else if (payload.status === 'cancelled') {
       download = null;
     } else {
@@ -425,7 +416,6 @@
     } else if (payload.status === 'error') {
       ollamaPull = null;
       ollamaError = payload.error || payload.message || 'The download failed. Try again.';
-      if (focused) open();
     } else {
       ollamaPull = payload;
     }
