@@ -1,7 +1,9 @@
 import { mount } from 'svelte';
-import SetupApp from './lib/setup/SetupApp.svelte';
+import Setup from './lib/setup/Setup.svelte';
 
-const app = mount(SetupApp, {
+document.documentElement.classList.add('setup-window');
+
+const app = mount(Setup, {
   target: document.getElementById('setup')!,
 });
 

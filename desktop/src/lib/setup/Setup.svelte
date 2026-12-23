@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onDestroy, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import LocalModelPicker from '../settings/LocalModelPicker.svelte';
+  import SetupPill from './SetupPill.svelte';
   import {
     catalogFromResponse,
     catalogLanguages,
@@ -60,12 +61,11 @@
     { value: 'groq', label: 'Groq', keyUrl: 'https://console.groq.com/keys' },
   ];
 
-  let { onDone }: { onDone?: () => void } = $props();
-
   let config = $state<AppConfig | null>(null);
   let step = $state<Step>(restoredStep());
   let saving = $state(false);
   let saveError = $state('');
+  let showKey = $state(false);
 
   // Permissions
   let permissions = $state<PermissionStatus | null>(null);
@@ -94,6 +94,17 @@
   // Try it
   let tryText = $state('');
   let tryInput = $state<HTMLTextAreaElement | null>(null);
+
+  // The pill. Setup opens out of it, and tucks back in while a model downloads
+  // or another app is in front.
+  let pill = $state<ReturnType<typeof SetupPill> | null>(null);
+  let entrance = $state<'away' | 'idle' | 'pill' | null>('away');
+  let tucked = $state(false);
+  let downloaded = $state(false);
+  let leaving = $state(false);
+  let realPill = $state(false);
+  let focused = true;
+  let askingForMicrophone = false;
 
   let stepIndex = $derived(steps.indexOf(step));
   let hotkeyParts = $derived(hotkeyDisplayParts(config?.hotkey ?? (isMac ? 'fn' : 'capslock')));
@@ -135,9 +146,16 @@
     }
   });
 
+  let downloadPercent = $derived.by((): number | null => {
+    const active = step === 'speech' ? download : step === 'cleanup' ? ollamaPull : null;
+    return active ? Math.round(percentOf(active)) : null;
+  });
+  let pillLabel = $derived(downloadPercent !== null ? `${downloadPercent}%` : downloaded ? 'Ready' : 'Set up Yap');
+
   function restoredStep(): Step {
     const saved = localStorage.getItem(STEP_KEY) as Step | null;
-    return saved && (isMac || saved !== 'permissions') ? saved : 'welcome';
+    // The last step needs the save that comes before it.
+    return saved && steps.includes(saved) && saved !== 'try' ? saved : 'welcome';
   }
 
   function sameOllamaModel(a: string, b: string): boolean {
@@ -182,7 +200,13 @@
   // ── Actions ──────────────────────────────────────────────────────────
 
   async function requestMicrophone() {
-    permissions = await invokeRuntimeOptional<PermissionStatus>('permissions.request_microphone');
+    // macOS takes focus to ask; setup waits behind its question.
+    askingForMicrophone = true;
+    try {
+      permissions = await invokeRuntimeOptional<PermissionStatus>('permissions.request_microphone');
+    } finally {
+      askingForMicrophone = false;
+    }
   }
 
   async function requestAccessibility() {
@@ -193,11 +217,13 @@
   async function downloadModel(model: CatalogModel) {
     downloadError = '';
     download = { id: model.id, status: 'started', total: modelFileSize(model) };
+    tuck();
     try {
       await invokeRuntime('models.local.download', { id: model.id });
     } catch (error) {
       download = null;
       downloadError = errorMessage(error);
+      open();
     }
   }
 
@@ -209,11 +235,13 @@
   async function pullFormatter() {
     ollamaError = '';
     ollamaPull = { id: FORMATTER_MODEL, model: FORMATTER_MODEL, status: 'started' };
+    tuck();
     try {
       await invokeRuntime('models.ollama.pull', { id: FORMATTER_MODEL });
     } catch (error) {
       ollamaPull = null;
       ollamaError = errorMessage(error);
+      open();
     }
   }
 
@@ -249,6 +277,45 @@
     return { fmtProvider: 'none', fmtModel: '', fmtApiKey: '' };
   }
 
+  // ── The pill ─────────────────────────────────────────────────────────
+
+  onMount(() => {
+    const timers = [
+      setTimeout(() => (entrance = 'idle'), 300),
+      setTimeout(() => {
+        entrance = 'pill';
+        pill?.ripple();
+      }, 1000),
+      setTimeout(() => (entrance = null), 1700),
+    ];
+    return () => timers.forEach(clearTimeout);
+  });
+
+  function tuck() {
+    tucked = true;
+    downloaded = false;
+  }
+
+  function open() {
+    tucked = false;
+    downloaded = false;
+  }
+
+  /** A finished download opens setup again, unless the user is off in another app. */
+  function downloadDone() {
+    if (!tucked) return;
+    downloaded = true;
+    pill?.hop();
+    if (focused) setTimeout(open, 700);
+  }
+
+  function onFocusChanged(now: boolean) {
+    focused = now;
+    if (now) open();
+    // The first look plays out, and the last step stays up: that's where the words land.
+    else if (!entrance && step !== 'try' && !askingForMicrophone) tuck();
+  }
+
   async function next() {
     if (!canContinue || saving) return;
     if (step === 'speech' && !(await save(speechChanges()))) return;
@@ -268,13 +335,17 @@
 
   function go(target: Step) {
     step = target;
+    showKey = false;
     localStorage.setItem(STEP_KEY, target);
   }
 
   function finish() {
     localStorage.removeItem(STEP_KEY);
-    onDone?.();
-    void hideWindow('main');
+    // The card folds into the pill, which stays.
+    leaving = true;
+    setTimeout(() => {
+      void hideWindow('setup');
+    }, 650);
   }
 
   // ── Step side effects ────────────────────────────────────────────────
@@ -333,9 +404,11 @@
       download = null;
       txModel = payload.id;
       void loadInstalled();
+      downloadDone();
     } else if (payload.status === 'error') {
       download = null;
       downloadError = payload.error || 'The download failed. Try again.';
+      if (focused) open();
     } else if (payload.status === 'cancelled') {
       download = null;
     } else {
@@ -348,9 +421,11 @@
     if (payload.status === 'finished') {
       ollamaPull = null;
       void checkOllama();
+      downloadDone();
     } else if (payload.status === 'error') {
       ollamaPull = null;
       ollamaError = payload.error || payload.message || 'The download failed. Try again.';
+      if (focused) open();
     } else {
       ollamaPull = payload;
     }
@@ -360,8 +435,11 @@
     if (payload?.catalog) catalog = catalogFromResponse(payload);
   }));
 
-  keepListener(onRuntimeFocusChanged((focused) => {
-    if (!focused) return;
+  keepListener(listenRuntimeEvent('overlay:ready', () => (realPill = true)));
+
+  keepListener(onRuntimeFocusChanged((now) => {
+    onFocusChanged(now);
+    if (!now) return;
     if (step === 'cleanup' && cleanupChoice === 'ollama' && !ollamaPull) void checkOllama();
     if (step === 'speech') void loadInstalled();
   }));
@@ -429,35 +507,51 @@
 {/snippet}
 
 {#snippet progress(value: number, label: string)}
-  <div class="setup-progress">
-    <div class="setup-progress-meta"><span>{label}</span><span>{Math.round(value)}%</span></div>
-    <div class="setup-progress-track"><div class="setup-progress-fill" style:width="{value}%"></div></div>
+  <div class="update-progress setup-progress">
+    <div class="update-progress-header"><span>{label}</span><span>{Math.round(value)}%</span></div>
+    <div class="update-progress-track lm-progress-track"><div class="update-progress-fill" style:width="{value}%"></div></div>
   </div>
 {/snippet}
 
 {#snippet cloudFields(providers: CloudProvider[], provider: string, setProvider: (value: string) => void, key: string, setKey: (value: string) => void, keyOptional: boolean)}
   <div class="setup-cloud">
-    <div class="setup-segments" role="radiogroup" aria-label="Service">
+    <div class="segmented-control" role="radiogroup" aria-label="Service">
       {#each providers as choice}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={provider === choice.value}
-          class="setup-segment"
-          class:active={provider === choice.value}
-          onclick={() => setProvider(choice.value)}
-        >{choice.label}</button>
+        <label class="segment-option">
+          <input
+            type="radio"
+            name="cloud-service"
+            value={choice.value}
+            checked={provider === choice.value}
+            onchange={() => setProvider(choice.value)}
+          />
+          <span>{choice.label}</span>
+        </label>
       {/each}
     </div>
-    <input
-      class="setup-field"
-      type="password"
-      autocomplete="off"
-      spellcheck="false"
-      placeholder={keyOptional ? 'Same key as speech' : 'Paste your API key'}
-      value={key}
-      oninput={(event) => setKey(event.currentTarget.value)}
-    />
+    <div class="password-wrapper">
+      <input
+        class="input"
+        type={showKey ? 'text' : 'password'}
+        autocomplete="off"
+        spellcheck="false"
+        placeholder={keyOptional ? 'Same key as speech' : 'Paste your API key'}
+        value={key}
+        oninput={(event) => setKey(event.currentTarget.value)}
+      />
+      <button
+        class="password-toggle"
+        type="button"
+        aria-label={showKey ? 'Hide API key' : 'Show API key'}
+        onclick={() => (showKey = !showKey)}
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5Z" />
+          <circle cx="8" cy="8" r="2" />
+          {#if !showKey}<line x1="2" y1="14" x2="14" y2="2" />{/if}
+        </svg>
+      </button>
+    </div>
     {#if !keyOptional}
       {@const current = providers.find((choice) => choice.value === provider)}
       {#if current}
@@ -474,16 +568,16 @@
   {/each}
 {/snippet}
 
-<div class="setup" class:platform-macos={isMac}>
-  <header class="setup-titlebar">
-    <ol class="setup-dots" class:hidden={step === 'welcome'} aria-label="Setup progress">
-      {#each steps.slice(1) as dot, index}
-        <li class:done={index + 1 < stepIndex} class:current={dot === step}><span class="sr-only">{dot}</span></li>
-      {/each}
-    </ol>
-  </header>
-
-  <main class="setup-body" class:centered={step === 'welcome'}>
+<SetupPill
+  bind:this={pill}
+  state={leaving ? 'gone' : (entrance ?? (tucked ? 'pill' : 'card'))}
+  label={entrance ? '' : pillLabel}
+  progress={downloadPercent ?? (downloaded ? 100 : null)}
+  lifted={step === 'try'}
+  {realPill}
+  onopen={open}
+>
+  <main class="setup" class:centered={step === 'welcome'}>
     {#key step}
       <section class="setup-step">
         {#if step === 'welcome'}
@@ -502,7 +596,7 @@
               {#if permissions?.microphone === 'granted'}
                 <span class="setup-ok">{@render check()} Allowed</span>
               {:else}
-                <button class="setup-pill" type="button" onclick={requestMicrophone}>
+                <button class="btn" type="button" onclick={requestMicrophone}>
                   {permissions?.microphone === 'denied' || permissions?.microphone === 'restricted' ? 'Open Settings' : 'Allow'}
                 </button>
               {/if}
@@ -516,7 +610,7 @@
               {#if permissions?.accessibility}
                 <span class="setup-ok">{@render check()} Allowed</span>
               {:else}
-                <button class="setup-pill" type="button" onclick={requestAccessibility}>Allow</button>
+                <button class="btn" type="button" onclick={requestAccessibility}>Allow</button>
               {/if}
             </div>
           </div>
@@ -534,16 +628,16 @@
                       <button type="button" class="setup-select" aria-expanded={showAllModels} onclick={() => (showAllModels = !showAllModels)}>
                         <span class="setup-select-name">{chosenModel.name}</span>
                         <span class="setup-select-meta">{formatModelSize(modelFileSize(chosenModel))}</span>
-                        <svg class="setup-select-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                        <svg class="setup-select-chevron" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
                           <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
                         </svg>
                       </button>
                       {#if chosenInstalled}
                         <span class="setup-ok">{@render check()} Ready</span>
                       {:else if download && download.id === chosenModel.id}
-                        <button class="setup-pill" type="button" onclick={cancelModelDownload}>Cancel</button>
+                        <button class="btn" type="button" onclick={cancelModelDownload}>Cancel</button>
                       {:else}
-                        <button class="setup-pill primary" type="button" disabled={!!download} onclick={() => chosenModel && downloadModel(chosenModel)}>Download</button>
+                        <button class="btn btn-primary" type="button" disabled={!!download} onclick={() => chosenModel && downloadModel(chosenModel)}>Download</button>
                       {/if}
                     </div>
                     {#if download && download.id === chosenModel.id}
@@ -588,11 +682,11 @@
                     {#if !ollama}
                       <span class="setup-muted">Checking…</span>
                     {:else if !ollama.serviceAvailable}
-                      <button class="setup-pill primary" type="button" onclick={() => openExternal('https://ollama.com/download')}>Get Ollama</button>
+                      <button class="btn btn-primary" type="button" onclick={() => openExternal('https://ollama.com/download')}>Get Ollama</button>
                     {:else if formatterInstalled}
                       <span class="setup-ok">{@render check()} Ready</span>
                     {:else if !ollamaPull}
-                      <button class="setup-pill primary" type="button" onclick={pullFormatter}>Download</button>
+                      <button class="btn btn-primary" type="button" onclick={pullFormatter}>Download</button>
                     {/if}
                   </div>
                   {#if ollamaPull}
@@ -640,9 +734,9 @@
         <div class="setup-cta">
           <div class="setup-cta-row">
             {#if stepIndex > 0}
-              <button class="setup-button secondary" type="button" onclick={back}>Back</button>
+              <button class="btn setup-button back" type="button" onclick={back}>Back</button>
             {/if}
-            <button class="setup-button" type="button" disabled={!canContinue || saving} onclick={next}>
+            <button class="btn btn-primary setup-button" type="button" disabled={!canContinue || saving} onclick={next}>
               {step === 'welcome' ? 'Get started' : step === 'try' ? 'Done' : 'Continue'}
             </button>
           </div>
@@ -654,4 +748,4 @@
       </section>
     {/key}
   </main>
-</div>
+</SetupPill>

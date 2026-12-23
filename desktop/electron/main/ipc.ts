@@ -12,6 +12,7 @@ import {
 import {
   applyNativeAppearance,
   hideAppWindow,
+  setSetupClickThrough,
   showAppWindow,
   windowLabelFor,
   type WindowLabel,
@@ -60,11 +61,11 @@ async function dispatchElectronLocal(
     case "window.open_settings":
       await showAppWindow("settings");
       return null;
-    case "window.open_main":
-      await showAppWindow("main");
-      return null;
     case "window.hide":
       hideAppWindow(labelFromArgs(args));
+      return null;
+    case "window.set_click_through":
+      setSetupClickThrough(args.clickThrough === true);
       return null;
     case "config.get":
       return loadConfig();
@@ -126,7 +127,7 @@ async function dispatchElectronLocal(
 function isElectronLocalCommand(command: string): boolean {
   return (
     command === "window.open_settings" ||
-    command === "window.open_main" ||
+    command === "window.set_click_through" ||
     command === "window.hide" ||
     command === "config.get" ||
     command === "config.save" ||
@@ -146,7 +147,7 @@ function isElectronLocalCommand(command: string): boolean {
 }
 
 function labelFromArgs(args: InvokeArgs): WindowLabel {
-  return args.label === "settings" ? "settings" : "main";
+  return args.label === "setup" ? "setup" : "settings";
 }
 
 async function showDialogMessage(args: InvokeArgs): Promise<string> {

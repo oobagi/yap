@@ -1110,6 +1110,7 @@ fn handle_overlay_event(event: String, text: Option<String>) {
                 is_hands_free_recording(),
                 matches!(state(), RuntimeState::Paused),
             );
+            emit("overlay:ready", Value::Null);
             #[cfg(target_os = "macos")]
             {
                 if !hotkey::has_accessibility_permission() {

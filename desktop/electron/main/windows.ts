@@ -1,9 +1,20 @@
-import { app, BrowserWindow, nativeTheme, shell, type NativeTheme } from "electron";
+import {
+  app,
+  BrowserWindow,
+  nativeTheme,
+  screen,
+  shell,
+  type BrowserWindowConstructorOptions,
+  type NativeTheme,
+} from "electron";
 import { join } from "node:path";
 import type { AppearanceMode } from "./config";
 import { appIconPath, appRoot, preloadPath, rendererDevUrl } from "./paths";
 
-export type WindowLabel = "main" | "settings";
+export type WindowLabel = "setup" | "settings";
+
+/** Room for the tallest setup card, its lift above the pill, and their shadows. */
+const SETUP_WINDOW = { width: 600, height: 820 };
 
 const windows = new Map<WindowLabel, BrowserWindow>();
 let isQuitting = false;
@@ -42,11 +53,11 @@ export function windowLabelFor(webContentsId: number): WindowLabel {
   for (const [label, window] of windows) {
     if (window.webContents.id === webContentsId) return label;
   }
-  return "main";
+  return "settings";
 }
 
 export async function showAppWindow(label: WindowLabel): Promise<BrowserWindow> {
-  const window = label === "settings" ? await createSettingsWindow() : await createMainWindow();
+  const window = label === "settings" ? await createSettingsWindow() : await createSetupWindow();
   presentWindow(window);
   return window;
 }
@@ -71,7 +82,10 @@ function presentWindow(window: BrowserWindow): void {
 }
 
 export function hideAppWindow(label: WindowLabel): void {
-  getWindow(label)?.hide();
+  const window = getWindow(label);
+  // Setup runs once; there is nothing to come back to.
+  if (label === "setup") window?.destroy();
+  else window?.hide();
   hideAppIfNoWindowsVisible();
 }
 
@@ -108,23 +122,63 @@ export function applyNativeAppearance(mode: AppearanceMode): void {
   applyAppearanceToAllWindows();
 }
 
-export async function createMainWindow(): Promise<BrowserWindow> {
-  const existing = getWindow("main");
+/**
+ * First-run setup has no visible window: the page draws the pill, and the cards
+ * it opens into, on a clear window over the bottom of the screen.
+ */
+async function createSetupWindow(): Promise<BrowserWindow> {
+  const existing = getWindow("setup");
   if (existing) return existing;
 
-  const window = createFramelessWindow("main", {
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const window = registerWindow("setup", {
+    ...setupBounds(display.workArea),
     title: "Yap",
-    width: 600,
-    height: 660,
-    minWidth: 600,
-    minHeight: 660,
+    show: false,
+    frame: false,
+    transparent: true,
+    // Clicking the pill opens setup from any app.
+    acceptFirstMouse: true,
+    hasShadow: false,
     resizable: false,
+    movable: false,
+    minimizable: false,
     maximizable: false,
     fullscreenable: false,
   });
+  // One above the dictation pill, so its glow stays behind the card.
+  window.setAlwaysOnTop(true, "floating", 1);
+  // The page takes the mouse back whenever it is over the pill or card.
+  window.setIgnoreMouseEvents(true, { forward: true });
 
-  await loadRenderer(window, "main");
+  const reposition = () => {
+    window.setBounds(setupBounds(screen.getDisplayMatching(window.getBounds()).workArea));
+  };
+  screen.on("display-metrics-changed", reposition);
+  screen.on("display-removed", reposition);
+  window.on("closed", () => {
+    screen.off("display-metrics-changed", reposition);
+    screen.off("display-removed", reposition);
+  });
+
+  await loadRenderer(window, "setup");
   return window;
+}
+
+/** Bottom center, clear of the Dock or taskbar. */
+function setupBounds(area: Electron.Rectangle): Electron.Rectangle {
+  const height = Math.min(SETUP_WINDOW.height, area.height);
+  return {
+    x: Math.round(area.x + (area.width - SETUP_WINDOW.width) / 2),
+    y: area.y + area.height - height,
+    width: SETUP_WINDOW.width,
+    height,
+  };
+}
+
+/** Lets clicks through the setup window's empty space. */
+export function setSetupClickThrough(clickThrough: boolean): void {
+  getWindow("setup")?.setIgnoreMouseEvents(clickThrough, { forward: true });
 }
 
 export async function createSettingsWindow(): Promise<BrowserWindow> {
@@ -160,7 +214,7 @@ function createFramelessWindow(
   }
 ): BrowserWindow {
   const palette = resolvedWindowPalette();
-  const window = new BrowserWindow({
+  return registerWindow(label, {
     ...options,
     show: false,
     frame: false,
@@ -174,8 +228,14 @@ function createFramelessWindow(
             height: 36,
           },
     trafficLightPosition: { x: 14, y: 14 },
-    icon: appIconPath(),
     backgroundColor: palette.background,
+  });
+}
+
+function registerWindow(label: WindowLabel, options: BrowserWindowConstructorOptions): BrowserWindow {
+  const window = new BrowserWindow({
+    ...options,
+    icon: appIconPath(),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -211,8 +271,8 @@ function createFramelessWindow(
 
 function applyAppearanceToAllWindows(): void {
   const palette = resolvedWindowPalette();
-  for (const window of windows.values()) {
-    if (window.isDestroyed()) continue;
+  for (const [label, window] of windows) {
+    if (label === "setup" || window.isDestroyed()) continue;
     window.setBackgroundColor(palette.background);
     if (process.platform !== "darwin") {
       window.setTitleBarOverlay({
@@ -231,9 +291,9 @@ function resolvedWindowPalette(): (typeof windowPalettes)[keyof typeof windowPal
 async function loadRenderer(window: BrowserWindow, label: WindowLabel): Promise<void> {
   if (app.isPackaged) {
     // Standalone pages with relative assets; SvelteKit's /_app paths don't resolve over file://.
-    await window.loadFile(join(appRoot, "build", label === "settings" ? "settings.html" : "setup.html"));
+    await window.loadFile(join(appRoot, "build", `${label}.html`));
     return;
   }
 
-  await window.loadURL(new URL(label === "settings" ? "/settings.html" : "/setup.html", rendererDevUrl).toString());
+  await window.loadURL(new URL(`/${label}.html`, rendererDevUrl).toString());
 }

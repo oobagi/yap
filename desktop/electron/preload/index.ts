@@ -78,7 +78,7 @@ const bridge: YapBridge = {
   },
   windows: {
     openSettings: () => invoke("window.open_settings"),
-    showMain: () => invoke("window.open_main"),
+    setClickThrough: (clickThrough: boolean) => invoke("window.set_click_through", { clickThrough }),
     hide: (label: string) => invoke("window.hide", { label }),
     onFocusChanged: async (handler: (focused: boolean) => void) => {
       const focusListener = await bridge.events.listen("window:focus", () => handler(true));
