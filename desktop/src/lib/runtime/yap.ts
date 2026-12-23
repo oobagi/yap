@@ -39,7 +39,6 @@ interface YapBridge {
   };
   windows?: {
     openSettings?: () => Promise<void>;
-    setClickThrough?: (clickThrough: boolean) => Promise<void>;
     hide?: (label: string) => Promise<void>;
     onFocusChanged?: (handler: (focused: boolean) => void) => Promise<Unlisten> | Unlisten;
   };
@@ -134,11 +133,6 @@ export async function hideWindow(label: string): Promise<void> {
   if (electron?.windows?.hide) {
     await electron.windows.hide(label);
   }
-}
-
-/** Lets the mouse reach whatever is behind the setup window. */
-export async function setClickThrough(clickThrough: boolean): Promise<void> {
-  await electronBridge()?.windows?.setClickThrough?.(clickThrough);
 }
 
 export async function openExternal(url: string): Promise<void> {

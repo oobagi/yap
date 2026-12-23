@@ -12,7 +12,6 @@ import {
 import {
   applyNativeAppearance,
   hideAppWindow,
-  setSetupClickThrough,
   showAppWindow,
   windowLabelFor,
   type WindowLabel,
@@ -63,9 +62,6 @@ async function dispatchElectronLocal(
       return null;
     case "window.hide":
       hideAppWindow(labelFromArgs(args));
-      return null;
-    case "window.set_click_through":
-      setSetupClickThrough(args.clickThrough === true);
       return null;
     case "config.get":
       return loadConfig();
@@ -127,7 +123,6 @@ async function dispatchElectronLocal(
 function isElectronLocalCommand(command: string): boolean {
   return (
     command === "window.open_settings" ||
-    command === "window.set_click_through" ||
     command === "window.hide" ||
     command === "config.get" ||
     command === "config.save" ||

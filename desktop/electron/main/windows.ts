@@ -1,20 +1,9 @@
-import {
-  app,
-  BrowserWindow,
-  nativeTheme,
-  screen,
-  shell,
-  type BrowserWindowConstructorOptions,
-  type NativeTheme,
-} from "electron";
+import { app, BrowserWindow, nativeTheme, shell, type NativeTheme } from "electron";
 import { join } from "node:path";
 import type { AppearanceMode } from "./config";
 import { appIconPath, appRoot, preloadPath, rendererDevUrl } from "./paths";
 
 export type WindowLabel = "setup" | "settings";
-
-/** Room for the tallest setup card, its lift above the pill, and their shadows. */
-const SETUP_WINDOW = { width: 600, height: 820 };
 
 const windows = new Map<WindowLabel, BrowserWindow>();
 let isQuitting = false;
@@ -122,63 +111,23 @@ export function applyNativeAppearance(mode: AppearanceMode): void {
   applyAppearanceToAllWindows();
 }
 
-/**
- * First-run setup has no visible window: the page draws the pill, and the cards
- * it opens into, on a clear window over the bottom of the screen.
- */
 async function createSetupWindow(): Promise<BrowserWindow> {
   const existing = getWindow("setup");
   if (existing) return existing;
 
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  const window = registerWindow("setup", {
-    ...setupBounds(display.workArea),
+  const window = createFramelessWindow("setup", {
     title: "Yap",
-    show: false,
-    frame: false,
-    transparent: true,
-    // Clicking the pill opens setup from any app.
-    acceptFirstMouse: true,
-    hasShadow: false,
+    width: 600,
+    height: 660,
+    minWidth: 600,
+    minHeight: 660,
     resizable: false,
-    movable: false,
-    minimizable: false,
     maximizable: false,
     fullscreenable: false,
-  });
-  // One above the dictation pill, so its glow stays behind the card.
-  window.setAlwaysOnTop(true, "floating", 1);
-  // The page takes the mouse back whenever it is over the pill or card.
-  window.setIgnoreMouseEvents(true, { forward: true });
-
-  const reposition = () => {
-    window.setBounds(setupBounds(screen.getDisplayMatching(window.getBounds()).workArea));
-  };
-  screen.on("display-metrics-changed", reposition);
-  screen.on("display-removed", reposition);
-  window.on("closed", () => {
-    screen.off("display-metrics-changed", reposition);
-    screen.off("display-removed", reposition);
   });
 
   await loadRenderer(window, "setup");
   return window;
-}
-
-/** Bottom center, clear of the Dock or taskbar. */
-function setupBounds(area: Electron.Rectangle): Electron.Rectangle {
-  const height = Math.min(SETUP_WINDOW.height, area.height);
-  return {
-    x: Math.round(area.x + (area.width - SETUP_WINDOW.width) / 2),
-    y: area.y + area.height - height,
-    width: SETUP_WINDOW.width,
-    height,
-  };
-}
-
-/** Lets clicks through the setup window's empty space. */
-export function setSetupClickThrough(clickThrough: boolean): void {
-  getWindow("setup")?.setIgnoreMouseEvents(clickThrough, { forward: true });
 }
 
 export async function createSettingsWindow(): Promise<BrowserWindow> {
@@ -214,7 +163,7 @@ function createFramelessWindow(
   }
 ): BrowserWindow {
   const palette = resolvedWindowPalette();
-  return registerWindow(label, {
+  const window = new BrowserWindow({
     ...options,
     show: false,
     frame: false,
@@ -228,14 +177,8 @@ function createFramelessWindow(
             height: 36,
           },
     trafficLightPosition: { x: 14, y: 14 },
-    backgroundColor: palette.background,
-  });
-}
-
-function registerWindow(label: WindowLabel, options: BrowserWindowConstructorOptions): BrowserWindow {
-  const window = new BrowserWindow({
-    ...options,
     icon: appIconPath(),
+    backgroundColor: palette.background,
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -271,8 +214,8 @@ function registerWindow(label: WindowLabel, options: BrowserWindowConstructorOpt
 
 function applyAppearanceToAllWindows(): void {
   const palette = resolvedWindowPalette();
-  for (const [label, window] of windows) {
-    if (label === "setup" || window.isDestroyed()) continue;
+  for (const window of windows.values()) {
+    if (window.isDestroyed()) continue;
     window.setBackgroundColor(palette.background);
     if (process.platform !== "darwin") {
       window.setTitleBarOverlay({

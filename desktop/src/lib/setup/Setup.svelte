@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import LocalModelPicker from '../settings/LocalModelPicker.svelte';
-  import SetupPill from './SetupPill.svelte';
   import {
     catalogFromResponse,
     catalogLanguages,
@@ -95,15 +94,6 @@
   let tryText = $state('');
   let tryInput = $state<HTMLTextAreaElement | null>(null);
 
-  // The pill. Setup opens out of it, and tucks back in while another app is in front.
-  let pill = $state<ReturnType<typeof SetupPill> | null>(null);
-  let entrance = $state<'away' | 'idle' | 'pill' | null>('away');
-  let tucked = $state(false);
-  let downloaded = $state(false);
-  let leaving = $state(false);
-  let realPill = $state(false);
-  let askingForMicrophone = false;
-
   let stepIndex = $derived(steps.indexOf(step));
   let hotkeyParts = $derived(hotkeyDisplayParts(config?.hotkey ?? (isMac ? 'fn' : 'capslock')));
 
@@ -143,12 +133,6 @@
         return true;
     }
   });
-
-  let downloadPercent = $derived.by((): number | null => {
-    const active = step === 'speech' ? download : step === 'cleanup' ? ollamaPull : null;
-    return active ? Math.round(percentOf(active)) : null;
-  });
-  let pillLabel = $derived(downloadPercent !== null ? `${downloadPercent}%` : downloaded ? 'Ready' : 'Set up Yap');
 
   function restoredStep(): Step {
     const saved = localStorage.getItem(STEP_KEY) as Step | null;
@@ -198,13 +182,7 @@
   // ── Actions ──────────────────────────────────────────────────────────
 
   async function requestMicrophone() {
-    // macOS takes focus to ask; setup waits behind its question.
-    askingForMicrophone = true;
-    try {
-      permissions = await invokeRuntimeOptional<PermissionStatus>('permissions.request_microphone');
-    } finally {
-      askingForMicrophone = false;
-    }
+    permissions = await invokeRuntimeOptional<PermissionStatus>('permissions.request_microphone');
   }
 
   async function requestAccessibility() {
@@ -271,43 +249,6 @@
     return { fmtProvider: 'none', fmtModel: '', fmtApiKey: '' };
   }
 
-  // ── The pill ─────────────────────────────────────────────────────────
-
-  onMount(() => {
-    const timers = [
-      setTimeout(() => (entrance = 'idle'), 300),
-      setTimeout(() => {
-        entrance = 'pill';
-        pill?.ripple();
-      }, 1000),
-      setTimeout(() => (entrance = null), 1700),
-    ];
-    return () => timers.forEach(clearTimeout);
-  });
-
-  function tuck() {
-    tucked = true;
-    downloaded = false;
-  }
-
-  function open() {
-    tucked = false;
-    downloaded = false;
-  }
-
-  /** Tells someone off in another app that the model is ready. */
-  function downloadDone() {
-    if (!tucked) return;
-    downloaded = true;
-    pill?.hop();
-  }
-
-  function onFocusChanged(now: boolean) {
-    if (now) open();
-    // The first look plays out, and the last step stays up: that's where the words land.
-    else if (!entrance && step !== 'try' && !askingForMicrophone) tuck();
-  }
-
   async function next() {
     if (!canContinue || saving) return;
     if (step === 'speech' && !(await save(speechChanges()))) return;
@@ -333,11 +274,7 @@
 
   function finish() {
     localStorage.removeItem(STEP_KEY);
-    // The card folds into the pill, which stays.
-    leaving = true;
-    setTimeout(() => {
-      void hideWindow('setup');
-    }, 650);
+    void hideWindow('setup');
   }
 
   // ── Step side effects ────────────────────────────────────────────────
@@ -396,7 +333,6 @@
       download = null;
       txModel = payload.id;
       void loadInstalled();
-      downloadDone();
     } else if (payload.status === 'error') {
       download = null;
       downloadError = payload.error || 'The download failed. Try again.';
@@ -412,7 +348,6 @@
     if (payload.status === 'finished') {
       ollamaPull = null;
       void checkOllama();
-      downloadDone();
     } else if (payload.status === 'error') {
       ollamaPull = null;
       ollamaError = payload.error || payload.message || 'The download failed. Try again.';
@@ -425,10 +360,7 @@
     if (payload?.catalog) catalog = catalogFromResponse(payload);
   }));
 
-  keepListener(listenRuntimeEvent('overlay:ready', () => (realPill = true)));
-
   keepListener(onRuntimeFocusChanged((now) => {
-    onFocusChanged(now);
     if (!now) return;
     if (step === 'cleanup' && cleanupChoice === 'ollama' && !ollamaPull) void checkOllama();
     if (step === 'speech') void loadInstalled();
@@ -558,16 +490,16 @@
   {/each}
 {/snippet}
 
-<SetupPill
-  bind:this={pill}
-  state={leaving ? 'gone' : (entrance ?? (tucked ? 'pill' : 'card'))}
-  label={entrance ? '' : pillLabel}
-  progress={downloadPercent ?? (downloaded ? 100 : null)}
-  lifted={step === 'try'}
-  {realPill}
-  onopen={open}
->
-  <main class="setup" class:centered={step === 'welcome'}>
+<div class="setup">
+  <header class="setup-titlebar">
+    <ol class="setup-dots" class:hidden={step === 'welcome'} aria-label="Setup progress">
+      {#each steps.slice(1) as dot, index}
+        <li class:done={index + 1 < stepIndex} class:current={dot === step}><span class="sr-only">{dot}</span></li>
+      {/each}
+    </ol>
+  </header>
+
+  <main class="setup-body" class:centered={step === 'welcome'}>
     {#key step}
       <section class="setup-step">
         {#if step === 'welcome'}
@@ -738,4 +670,4 @@
       </section>
     {/key}
   </main>
-</SetupPill>
+</div>
