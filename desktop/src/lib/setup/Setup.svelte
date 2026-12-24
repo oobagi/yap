@@ -310,7 +310,7 @@
   $effect(() => {
     if (step !== 'cleanup' || cleanupChoice !== 'ollama') return;
     untrack(() => {
-      if (!ollama && !ollamaChecking) void checkOllama();
+      if (!ollamaChecking) void checkOllama();
     });
   });
 
@@ -339,9 +339,9 @@
   keepListener(listenRuntimeEvent<LocalDownloadEvent>('models:local-download', (payload) => {
     if (!payload?.id) return;
     if (payload.status === 'finished') {
-      download = null;
       txModel = payload.id;
-      void loadInstalled();
+      // Hold the full bar until the list says Ready.
+      void loadInstalled().then(() => (download = null));
     } else if (payload.status === 'error') {
       download = null;
       downloadError = payload.error || 'The download failed. Try again.';
@@ -355,8 +355,7 @@
   keepListener(listenRuntimeEvent<OllamaDownloadEvent>('models:ollama-download', (payload) => {
     if (!payload || !sameOllamaModel(payload.id ?? payload.model, FORMATTER_MODEL)) return;
     if (payload.status === 'finished') {
-      ollamaPull = null;
-      void checkOllama();
+      void checkOllama().then(() => (ollamaPull = null));
     } else if (payload.status === 'error') {
       ollamaPull = null;
       ollamaError = payload.error || payload.message || 'The download failed. Try again.';
@@ -381,6 +380,11 @@
   });
 
   void loadConfig();
+  // Load these up front, so a page doesn't change while it slides in.
+  void loadCatalog();
+  void loadInstalled();
+  void checkOllama();
+  if (isMac) void checkPermissions();
 
   function percentOf(event: { transferred?: number; total?: number; percent?: number } | null): number {
     if (!event) return 0;
@@ -437,10 +441,17 @@
   </button>
 {/snippet}
 
-{#snippet progress(value: number, label: string)}
-  <div class="update-progress setup-progress">
-    <div class="update-progress-header"><span>{label}</span><span>{Math.round(value)}%</span></div>
-    <div class="update-progress-track lm-progress-track"><div class="update-progress-fill" style:width="{value}%"></div></div>
+{#snippet progress(value: number, label: string, cancel?: () => void)}
+  <div class="setup-progress" role="progressbar" aria-label="Download" aria-valuenow={Math.round(value)}>
+    <span class="setup-progress-fill" style:width="{value}%"></span>
+    <span class="setup-progress-label">{label || `${Math.round(value)}%`}</span>
+    {#if cancel}
+      <button class="setup-progress-cancel" type="button" aria-label="Cancel download" onclick={cancel}>
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </button>
+    {/if}
   </div>
 {/snippet}
 
@@ -559,7 +570,7 @@
                 {#if speechChoice === 'local'}
                   <div class="setup-panel" in:fade={{ duration: 160 }}>
                     {#if !catalog}
-                      <div class="setup-muted">Loading models…</div>
+                      <div class="setup-model setup-muted">Loading models…</div>
                     {:else if chosenModel}
                       <div class="setup-model">
                         <button type="button" class="setup-select" aria-expanded={showAllModels} onclick={() => (showAllModels = !showAllModels)}>
@@ -572,14 +583,11 @@
                         {#if chosenInstalled}
                           <span class="setup-ok">{@render check()} Ready</span>
                         {:else if download && download.id === chosenModel.id}
-                          <button class="btn" type="button" onclick={cancelModelDownload}>Cancel</button>
+                          {@render progress(percentOf(download), download.status === 'verifying' ? 'Checking' : '', download.status === 'verifying' ? undefined : cancelModelDownload)}
                         {:else}
                           <button class="btn btn-primary" type="button" disabled={!!download} onclick={() => chosenModel && downloadModel(chosenModel)}>Download</button>
                         {/if}
                       </div>
-                      {#if download && download.id === chosenModel.id}
-                        {@render progress(percentOf(download), download.status === 'verifying' ? 'Verifying' : 'Downloading')}
-                      {/if}
                       {#if downloadError}<div class="setup-error">{downloadError}</div>{/if}
                       {#if showAllModels}
                         <div class="setup-picker">
@@ -622,13 +630,12 @@
                         <button class="btn btn-primary" type="button" onclick={() => openExternal('https://ollama.com/download')}>Get Ollama</button>
                       {:else if formatterInstalled}
                         <span class="setup-ok">{@render check()} Ready</span>
-                      {:else if !ollamaPull}
+                      {:else if ollamaPull}
+                        {@render progress(percentOf(ollamaPull), '')}
+                      {:else}
                         <button class="btn btn-primary" type="button" onclick={pullFormatter}>Download</button>
                       {/if}
                     </div>
-                    {#if ollamaPull}
-                      {@render progress(percentOf(ollamaPull), 'Downloading')}
-                    {/if}
                     {#if ollamaError}<div class="setup-error">{ollamaError}</div>{/if}
                   </div>
                 {/if}
@@ -677,8 +684,8 @@
                 {step === 'welcome' ? 'Get started' : step === 'try' ? 'Done' : 'Continue'}
               </button>
             </div>
-            {#if step === 'cleanup' && cleanupChoice !== 'off' && !canContinue}
-              <button class="setup-link muted" type="button" onclick={() => { cleanupChoice = 'off'; void next(); }}>Skip for now</button>
+            {#if step === 'cleanup'}
+              <button class="setup-link muted" class:hidden={cleanupChoice === 'off' || canContinue} type="button" onclick={() => { cleanupChoice = 'off'; void next(); }}>Skip for now</button>
             {/if}
             {#if saveError}<div class="setup-error">{saveError}</div>{/if}
           </div>

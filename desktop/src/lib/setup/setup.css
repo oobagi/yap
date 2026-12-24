@@ -290,6 +290,16 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 36px;
+}
+
+/* Download, its progress and Ready all take the same space. */
+.setup-model > :not(.setup-select) {
+  flex: none;
+  justify-content: center;
+  width: 112px;
+  padding: 0;
+  text-align: center;
 }
 
 .setup-select {
@@ -367,9 +377,49 @@ button.setup-select:hover {
 }
 
 .setup-progress {
-  margin-top: 10px;
-  padding: 0 2px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 34px;
+  overflow: hidden;
+  border-radius: var(--settings-radius-button);
+  background: color-mix(in srgb, var(--settings-primary) 45%, var(--settings-surface));
+  color: var(--settings-on-primary);
+  font-size: 13px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.setup-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--settings-primary);
+  transition: width 140ms ease;
+}
+
+.setup-progress-label {
+  position: relative;
+  flex: 1;
+}
+
+.setup-progress-cancel {
+  position: absolute;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.setup-progress-cancel:hover {
+  background: rgba(0, 0, 0, 0.12);
 }
 
 .setup-link {
@@ -389,6 +439,10 @@ button.setup-select:hover {
   align-self: center;
   margin-top: 0;
   color: var(--settings-text-muted);
+}
+
+.setup-link.muted.hidden {
+  visibility: hidden;
 }
 
 .setup-link.muted:hover {
