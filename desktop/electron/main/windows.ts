@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { AppearanceMode } from "./config";
 import { appIconPath, appRoot, preloadPath, rendererDevUrl } from "./paths";
 
-export type WindowLabel = "main" | "settings";
+export type WindowLabel = "setup" | "settings";
 
 const windows = new Map<WindowLabel, BrowserWindow>();
 let isQuitting = false;
@@ -42,11 +42,11 @@ export function windowLabelFor(webContentsId: number): WindowLabel {
   for (const [label, window] of windows) {
     if (window.webContents.id === webContentsId) return label;
   }
-  return "main";
+  return "settings";
 }
 
 export async function showAppWindow(label: WindowLabel): Promise<BrowserWindow> {
-  const window = label === "settings" ? await createSettingsWindow() : await createMainWindow();
+  const window = label === "settings" ? await createSettingsWindow() : await createSetupWindow();
   presentWindow(window);
   return window;
 }
@@ -71,7 +71,10 @@ function presentWindow(window: BrowserWindow): void {
 }
 
 export function hideAppWindow(label: WindowLabel): void {
-  getWindow(label)?.hide();
+  const window = getWindow(label);
+  // Setup runs once; there is nothing to come back to.
+  if (label === "setup") window?.destroy();
+  else window?.hide();
   hideAppIfNoWindowsVisible();
 }
 
@@ -108,11 +111,11 @@ export function applyNativeAppearance(mode: AppearanceMode): void {
   applyAppearanceToAllWindows();
 }
 
-export async function createMainWindow(): Promise<BrowserWindow> {
-  const existing = getWindow("main");
+async function createSetupWindow(): Promise<BrowserWindow> {
+  const existing = getWindow("setup");
   if (existing) return existing;
 
-  const window = createFramelessWindow("main", {
+  const window = createFramelessWindow("setup", {
     title: "Yap",
     width: 600,
     height: 660,
@@ -123,7 +126,7 @@ export async function createMainWindow(): Promise<BrowserWindow> {
     fullscreenable: false,
   });
 
-  await loadRenderer(window, "main");
+  await loadRenderer(window, "setup");
   return window;
 }
 
@@ -231,9 +234,9 @@ function resolvedWindowPalette(): (typeof windowPalettes)[keyof typeof windowPal
 async function loadRenderer(window: BrowserWindow, label: WindowLabel): Promise<void> {
   if (app.isPackaged) {
     // Standalone pages with relative assets; SvelteKit's /_app paths don't resolve over file://.
-    await window.loadFile(join(appRoot, "build", label === "settings" ? "settings.html" : "setup.html"));
+    await window.loadFile(join(appRoot, "build", `${label}.html`));
     return;
   }
 
-  await window.loadURL(new URL(label === "settings" ? "/settings.html" : "/setup.html", rendererDevUrl).toString());
+  await window.loadURL(new URL(`/${label}.html`, rendererDevUrl).toString());
 }

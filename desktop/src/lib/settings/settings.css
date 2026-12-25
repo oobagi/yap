@@ -914,9 +914,23 @@ label {
   color: CanvasText;
   font-size: 13px;
   font-weight: 600;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    opacity 140ms ease,
+    transform 120ms ease;
 }
 
-.btn:hover {
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--settings-primary-border);
+  outline-offset: 2px;
+}
+
+.btn:hover:not(:disabled) {
   background: var(--settings-surface-hover);
 }
 

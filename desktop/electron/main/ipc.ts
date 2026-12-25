@@ -60,9 +60,6 @@ async function dispatchElectronLocal(
     case "window.open_settings":
       await showAppWindow("settings");
       return null;
-    case "window.open_main":
-      await showAppWindow("main");
-      return null;
     case "window.hide":
       hideAppWindow(labelFromArgs(args));
       return null;
@@ -126,7 +123,6 @@ async function dispatchElectronLocal(
 function isElectronLocalCommand(command: string): boolean {
   return (
     command === "window.open_settings" ||
-    command === "window.open_main" ||
     command === "window.hide" ||
     command === "config.get" ||
     command === "config.save" ||
@@ -146,7 +142,7 @@ function isElectronLocalCommand(command: string): boolean {
 }
 
 function labelFromArgs(args: InvokeArgs): WindowLabel {
-  return args.label === "settings" ? "settings" : "main";
+  return args.label === "setup" ? "setup" : "settings";
 }
 
 async function showDialogMessage(args: InvokeArgs): Promise<string> {

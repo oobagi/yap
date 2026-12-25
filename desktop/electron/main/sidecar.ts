@@ -15,7 +15,7 @@ interface PendingRequest {
 interface SidecarEvent {
   event: string;
   payload?: unknown;
-  target?: "main" | "settings" | "all" | "tray";
+  target?: "setup" | "settings" | "all" | "tray";
 }
 
 interface SidecarOptions {

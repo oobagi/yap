@@ -254,12 +254,13 @@ class OverlayPanel: NSPanel {
         stopHitPanel.orderOut(nil)
     }
 
-    /// Bottom-center of the current display, fully on that display.
+    /// Bottom-center of the current display, fully on that display and clear of
+    /// a bottom Dock, which draws above floating windows.
     private var restFrame: NSRect {
         let screenFrame = hostScreenFrame
         return NSRect(
             x: screenFrame.midX - OverlayLayout.panelWidth / 2,
-            y: screenFrame.minY,
+            y: hostScreen?.visibleFrame.minY ?? screenFrame.minY,
             width: OverlayLayout.panelWidth,
             height: OverlayLayout.visiblePanelBottomInset
         )
@@ -288,11 +289,12 @@ class OverlayPanel: NSPanel {
         }
     }
 
+    private var hostScreen: NSScreen? {
+        NSScreen.screens.first { screen in currentScreen.map { Self.sameScreen(screen, $0) } ?? false } ?? NSScreen.main
+    }
+
     private var hostScreenFrame: NSRect {
-        if let screen = currentScreen, NSScreen.screens.contains(where: { Self.sameScreen($0, screen) }) {
-            return screen.frame
-        }
-        return NSScreen.main?.frame ?? OverlayLayout.fallbackScreenFrame
+        hostScreen?.frame ?? OverlayLayout.fallbackScreenFrame
     }
 
     private static func sameScreen(_ a: NSScreen, _ b: NSScreen) -> Bool {

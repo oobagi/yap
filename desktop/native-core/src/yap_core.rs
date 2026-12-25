@@ -236,6 +236,10 @@ fn handle_request(request: RpcRequest, host: Arc<SidecarHost>) -> Result<Option<
             dictation::start(host)?;
             Ok(Some(json!({ "started": true })))
         }
+        "overlay.show" => {
+            dictation::show_overlay(host);
+            Ok(Some(json!({ "shown": true })))
+        }
         "runtime.stop" => {
             dictation::stop()?;
             Ok(Some(json!({ "stopped": true })))

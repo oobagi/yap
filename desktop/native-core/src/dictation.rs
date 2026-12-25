@@ -105,6 +105,15 @@ pub fn start(host: Arc<dyn DictationHost>) -> Result<(), String> {
     Ok(())
 }
 
+/// Shows the pill without the hotkey, for setup.
+pub fn show_overlay(host: Arc<dyn DictationHost>) {
+    let _ = config::load();
+    if let Ok(mut active_host) = HOST.lock() {
+        *active_host = Some(host);
+    }
+    spawn_overlay(&config::get());
+}
+
 fn on_accessibility_permission_required(label: String) {
     emit_accessibility_permission_required(&label);
 }
@@ -1112,12 +1121,14 @@ fn handle_overlay_event(event: String, text: Option<String>) {
             );
             #[cfg(target_os = "macos")]
             {
-                if !hotkey::has_accessibility_permission() {
+                if is_running() && !hotkey::has_accessibility_permission() {
                     let hotkey_label = HotkeySpec::parse(&cfg.hotkey).label();
                     emit_accessibility_permission_required(&hotkey_label);
                 }
             }
         }
+        // Shown for setup, before dictation starts.
+        _ if !is_running() => emit("setup:open", Value::Null),
         "pill_click" => on_overlay_pill_click(),
         #[cfg(target_os = "macos")]
         "permission_action" => {

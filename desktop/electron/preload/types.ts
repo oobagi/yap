@@ -42,7 +42,6 @@ export interface YapBridge {
   };
   windows: {
     openSettings(): Promise<void>;
-    showMain(): Promise<void>;
     hide(label: string): Promise<void>;
     onFocusChanged(handler: (focused: boolean) => void): Promise<() => void>;
   };

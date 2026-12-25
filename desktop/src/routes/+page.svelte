@@ -1,5 +1,5 @@
 <script lang="ts">
-  import SetupApp from '$lib/setup/SetupApp.svelte';
+  import Setup from '$lib/setup/Setup.svelte';
 </script>
 
-<SetupApp />
+<Setup />

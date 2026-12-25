@@ -11,7 +11,7 @@ import { startBackgroundUpdateChecks } from "./updater";
 import {
   activateAppWindow,
   applyNativeAppearance,
-  createMainWindow,
+  getWindow,
   hideAppIfNoWindowsVisible,
   sendToAllWindows,
   sendToWindow,
@@ -45,22 +45,20 @@ app.whenReady().then(async () => {
   });
   startBackgroundUpdateChecks();
   if (config.setupComplete) {
-    await createMainWindow();
     hideAppIfNoWindowsVisible();
   } else {
-    await showAppWindow("main");
+    await showAppWindow("setup");
   }
   // The hotkey listener triggers macOS permission prompts, so it waits until setup has asked for them.
-  if (config.setupComplete) {
-    void sidecar.invoke("runtime.start", {}).catch((error) => {
-      console.warn("[yap-core] runtime start skipped:", error.message);
-    });
-  }
+  // The pill is there from the start.
+  void sidecar.invoke(config.setupComplete ? "runtime.start" : "overlay.show", {}).catch((error) => {
+    console.warn("[yap-core] runtime start skipped:", error.message);
+  });
 });
 
 app.on("activate", () => {
-  if (!getConfigSnapshot().setupComplete) {
-    void showAppWindow("main");
+  if (!getConfigSnapshot().setupComplete || getWindow("setup")) {
+    void showAppWindow("setup");
     return;
   }
   void activateAppWindow();
@@ -82,11 +80,16 @@ async function handleSidecarEvent({
 }: {
   event: string;
   payload?: unknown;
-  target?: "main" | "settings" | "all" | "tray";
+  target?: "setup" | "settings" | "all" | "tray";
 }): Promise<void> {
   if (target === "tray" || event === "history:changed" || event === "tray:refresh-history") {
     await refreshHistoryMenu();
     if (target === "tray") return;
+  }
+
+  if (event === "setup:open") {
+    await showAppWindow("setup");
+    return;
   }
 
   if (event === "settings:open") {
@@ -104,7 +107,7 @@ async function handleSidecarEvent({
     permissions.ensureAccessibility("runtime");
   }
 
-  if (target === "main" || target === "settings") {
+  if (target === "setup" || target === "settings") {
     sendToWindow(target, event, payload);
     return;
   }
